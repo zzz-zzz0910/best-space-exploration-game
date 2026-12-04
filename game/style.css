@@ -1,0 +1,36 @@
+/* Starlight Cartographer — page chrome around the canvas. The game itself is
+   drawn on the canvas; this only centres it on a dark page. */
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  background: #03050c;
+  color: #dfe8ff;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+.stage {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 12px;
+}
+canvas {
+  display: block;
+  width: min(1280px, 96vw);
+  height: auto;
+  border: 1px solid #26325c;
+  border-radius: 8px;
+  box-shadow: 0 0 60px rgba(80, 120, 255, 0.18);
+  background: #050914;
+  image-rendering: auto;
+}
+.hint {
+  margin: 0;
+  font-size: 13px;
+  color: #9fb4e8;
+  text-align: center;
+  max-width: 900px;
+}
