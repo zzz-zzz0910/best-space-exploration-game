@@ -1,12 +1,24 @@
-// Starlight Cartographer — input. Keyboard and mouse, kept as plain state the
-// world step reads: the autopilot can drive the same fields, so a screenshot
-// and a human play the same game.
+// Starlight Cartographer VI — input. Keyboard and mouse, plain state: the
+// world reads `left, right, thrust, brake, boost, scan, waypoint` every
+// step, and the autopilot writes the same shape, so a human and a test drive
+// the same code. The canvas owns the listeners; the game owns the meaning.
 export function createInput() {
   return {
-    left: false, right: false, thrust: false, brake: false, boost: false,
-    scan: false, waypoint: null, mouse: { x: 0, y: 0 },
-    pressed: {}, // keys pressed since last read, for one-shot actions
+    left: false, right: false, thrust: false, brake: false,
+    boost: false, scan: false, waypoint: null,
   };
+}
+
+/** Clear every held key — used on pause, on launch, on screen changes, so
+ * a stuck key can never fly the ship by itself. */
+export function releaseAll(input) {
+  input.left = false;
+  input.right = false;
+  input.thrust = false;
+  input.brake = false;
+  input.boost = false;
+  input.scan = false;
+  input.waypoint = null;
 }
 
 const KEYMAP = {
@@ -18,55 +30,32 @@ const KEYMAP = {
   KeyE: 'scan',
 };
 
-/** Attach listeners to `window`; returns a detach function. */
-export function attachInput(input, canvas, hooks) {
-  const down = (e) => {
+/**
+ * Wire the canvas and the window. `handlers` is {click(x, y), key(code,
+ * down)}: click sets a waypoint, key handles the screen-level shortcuts
+ * (Enter, P, M, R). Movement keys update the input state directly.
+ */
+export function attachInput(input, canvas, handlers) {
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'Space') e.preventDefault();
     const field = KEYMAP[e.code];
     if (field) {
       input[field] = true;
+      if (e.code === 'KeyE') input.waypoint = null; // scanning beats steering
       e.preventDefault();
     }
-    input.pressed[e.code] = true;
-    if (hooks && hooks.key) hooks.key(e.code, true);
-  };
-  const up = (e) => {
+    if (handlers.key) handlers.key(e.code, true);
+  });
+  window.addEventListener('keyup', (e) => {
     const field = KEYMAP[e.code];
     if (field) input[field] = false;
-    if (hooks && hooks.key) hooks.key(e.code, false);
-  };
-  const move = (e) => {
+    if (handlers.key) handlers.key(e.code, false);
+  });
+  window.addEventListener('blur', () => releaseAll(input));
+  canvas.addEventListener('mousedown', (e) => {
     const rect = canvas.getBoundingClientRect();
-    input.mouse.x = e.clientX - rect.left;
-    input.mouse.y = e.clientY - rect.top;
-  };
-  const click = (e) => {
-    move(e);
-    if (hooks && hooks.click) hooks.click(input.mouse.x, input.mouse.y);
-  };
-  window.addEventListener('keydown', down);
-  window.addEventListener('keyup', up);
-  canvas.addEventListener('mousemove', move);
-  canvas.addEventListener('click', click);
-  return () => {
-    window.removeEventListener('keydown', down);
-    window.removeEventListener('keyup', up);
-    canvas.removeEventListener('mousemove', move);
-    canvas.removeEventListener('click', click);
-  };
-}
-
-/** True once for a key pressed since the last frame, then cleared. */
-export function wasPressed(input, code) {
-  if (input.pressed[code]) {
-    input.pressed[code] = false;
-    return true;
-  }
-  return false;
-}
-
-/** Clear every held key (used when pausing or changing screens). */
-export function releaseAll(input) {
-  input.left = input.right = input.thrust = input.brake = input.boost = input.scan = false;
-  input.waypoint = null;
-  input.pressed = {};
+    const x = ((e.clientX - rect.left) / rect.width) * 1280;
+    const y = ((e.clientY - rect.top) / rect.height) * 800;
+    if (handlers.click) handlers.click(x, y);
+  });
 }

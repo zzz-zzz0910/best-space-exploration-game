@@ -1,4 +1,4 @@
-// Starlight Cartographer — the hand-in program (Node 22, standard library
+// Starlight Cartographer VI — the hand-in program (Node 22, standard library
 // only). It copies game/ and screenshots/ from beside this file to /output
 // and writes /output/dossier.json, the summary the judge reads, with the
 // vendored make.fun library. Outside the grader's container,

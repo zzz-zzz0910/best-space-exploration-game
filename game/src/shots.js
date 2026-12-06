@@ -1,157 +1,186 @@
-// Starlight Cartographer — screenshot scenes. Each one plays the real rules
-// forward from a fresh world for a fixed number of steps, steered by a simple
-// autopilot (turn toward the nearest uncharted site, thrust when lined up,
-// hold E to scan when in range, brake near the target), so every frame is
-// what a short game really looks like and the same seed always gives the
-// same frame. The start scene shows the title over a live system; the play
-// scene is mid-expedition with discoveries logged; the end scene is a
-// reckless run into the asteroid belt that ends the expedition.
-import { STEP, SUN } from './config.js';
-import { distance, wrapAngle } from './random.js';
-import { addLog, resetWorld, score, stepWorld, EVENT_OVER, EVENT_WIN } from './world.js';
-import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE, SCREEN_WIN } from './render.js';
+// Starlight Cartographer VI — the staged scenes for the screenshots. Each
+// shot builds a real moment of the game out of the live world state — a scan
+// in progress under a dying sun, a discovery card for the Hollow Choir, a
+// flare erupting while a lifepod counts down — then the page draws exactly
+// one frame of it. Nothing here is faked pixels: it is the game's own
+// renderer, fed a chosen situation. The live game never calls this file.
+//
+// v6 re-stages the discovery: v5's left the frame's lower half mostly empty
+// dark space, and its log lines were the old long form that ended in "…"
+// mid-sentence. The log lines here are the new short form — headlines, not
+// receipts — and the comet, rocks and crystals now fill the lower half.
+import { addLog, setBanner, setCard } from './world.js';
+import { FLARE_ERUPT, FLARE_WARN } from './hazards.js';
 
-const START_SECONDS = 6;
-const PLAY_SECONDS = 75;
-const END_LIMIT_SECONDS = 300;
-
-/** Steer toward `target` with a little asteroid avoidance. */
-function speedOf(ship) {
-  return Math.hypot(ship.vx, ship.vy);
+function markCharted(world, ids) {
+  for (const site of world.sites) {
+    if (ids.includes(site.id)) site.discovered = true;
+  }
 }
 
-function autopilot(world, reckless) {
-  const ship = world.ship;
-  const input = { left: false, right: false, thrust: false, brake: false, boost: false, scan: false, waypoint: null };
-  let tx;
-  let ty;
-  if (reckless) {
-    // Full speed at the sun: a hurried pilot, caught out by the belt.
-    tx = SUN.x;
-    ty = SUN.y;
-  } else {
-    let target = null;
-    let bestD = Infinity;
-    for (const site of world.sites) {
-      if (site.discovered) continue;
-      const d = distance(ship.x, ship.y, site.x, site.y);
-      if (d < bestD) { bestD = d; target = site; }
-    }
-    if (!target) {
-      tx = world.home.x;
-      ty = world.home.y;
-    } else {
-      tx = target.x;
-      ty = target.y;
-      const d = distance(ship.x, ship.y, target.x, target.y);
-      if (d < target.size + 150) {
-        // In scan range: hold still and scan, never thrust into the planet.
-        input.scan = true;
-        input.brake = true;
-      } else if (d < target.size + 260 && speedOf(ship) > 130) {
-        input.brake = true;
-      }
-    }
-  }
-  // Never sit in the sun's flare zone: if inside it, run straight out.
-  const sunD = distance(ship.x, ship.y, SUN.x, SUN.y);
-  if (sunD < SUN.flare + 90) {
-    const away = Math.atan2(ship.y - SUN.y, ship.x - SUN.x);
-    tx = ship.x + Math.cos(away) * 400;
-    ty = ship.y + Math.sin(away) * 400;
-    input.scan = false;
-    input.brake = false;
-  }
-  // Dodge the nearest rock dead ahead: steer around it on the side the
-  // target lies, and brake if it is right on top of the ship.
-  let threat = null;
-  let threatD = 240;
-  for (const rock of world.asteroids) {
-    const d = distance(ship.x, ship.y, rock.x, rock.y);
-    if (d < threatD) { threatD = d; threat = rock; }
-  }
-  if (threat && !reckless) {
-    const away = Math.atan2(ship.y - threat.y, ship.x - threat.x);
-    // Sidestep: aim 90 degrees off the rock, toward the target's side.
-    const toTarget = Math.atan2(ty - ship.y, tx - ship.x);
-    const side = wrapAngle(toTarget - away) > 0 ? 1 : -1;
-    tx = ship.x + Math.cos(away + side * 1.1) * 320;
-    ty = ship.y + Math.sin(away + side * 1.1) * 320;
-    if (threatD < 130) input.brake = true;
-  }
-  const want = Math.atan2(ty - ship.y, tx - ship.x);
-  const diff = wrapAngle(want - ship.angle);
-  if (diff > 0.12) input.right = true;
-  else if (diff < -0.12) input.left = true;
-  else input.thrust = true;
-  if (Math.abs(diff) < 0.5 && !input.brake) input.thrust = true;
-  if (reckless) input.thrust = true;
-  return input;
+function fillLog(world, lines) {
+  for (const line of lines) addLog(world, line.text, line.kind);
+}
+
+function placeShip(world, x, y, angle) {
+  world.ship.x = x;
+  world.ship.y = y;
+  world.ship.angle = angle;
+  world.ship.vx = 0;
+  world.ship.vy = 0;
+  world.camera.x = x;
+  world.camera.y = y;
+}
+
+/** Stage one named scene. Returns {best} for the title screen's record. */
+export function stageShot(name, world) {
+  world.screen = 'play';
+  world.time = 28; // 28 seconds in: the nova clock reads 4:32
+  world.nova.t = 272;
+  world.best = 18400;
+  if (name === 'cover') return stageCover(world);
+  if (name === 'discovery') return stageDiscovery(world);
+  if (name === 'flare') return stageFlare(world);
+  if (name === 'title') return stageTitle(world);
+  return { best: world.best };
 }
 
 /**
- * Set `world` to the named scene (start, play or end; any other name is
- * start) and return the screen to draw and the best score to show.
+ * The cover: the Kestrel mid-scan of Thistledown, the beam live, the dying
+ * sun looming top-centre, the comet streaking past, the nova clock at 4:32,
+ * the log full of finds and one gold lead line — the whole game, in one
+ * frame. The camera sits between the sun and the planet, so the frame holds
+ * the sun, the ship and the planet at once instead of a planet alone in a
+ * void. The gold ring marks Thistledown as the compass target, and the
+ * labels are clamped to the frame now — no more "✓ Aureli" at the edge.
  */
-export function stageShot(name, world) {
-  resetWorld(world);
-  if (name !== 'play' && name !== 'end' && name !== 'survey') {
-    for (let i = 0; i < START_SECONDS / STEP; i += 1) {
-      // The title floats over a system that is already alive: drift the
-      // asteroids and let the stars twinkle, ship parked at home.
-      for (const rock of world.asteroids) {
-        rock.x += rock.vx * STEP;
-        rock.y += rock.vy * STEP;
-        rock.rot += rock.spin * STEP;
-      }
-      world.time += STEP;
-    }
-    world.screen = SCREEN_TITLE;
-    addLog(world, 'Welcome aboard the Kestrel. Press ENTER to launch.');
-    return { screen: SCREEN_TITLE, best: 0 };
-  }
-  world.screen = SCREEN_PLAY;
-  const reckless = name === 'end';
-  if (name === 'survey') {
-    // Run the survey until a scan is under way, then freeze mid-scan: the
-    // frame shows the scan ring answering on a real site.
-    for (let i = 0; i < 150 / STEP && !world.scan.site; i += 1) {
-      stepWorld(world, autopilot(world, false), STEP);
-      if (world.screen !== SCREEN_PLAY) break;
-    }
-    for (let i = 0; i < 10 / STEP && world.scan.site && world.scan.progress < 0.55; i += 1) {
-      const input = autopilot(world, false);
-      input.scan = true;
-      stepWorld(world, input, STEP);
-      if (world.screen !== SCREEN_PLAY) break;
-    }
-    if (world.scan.site) {
-      world.banner = { text: `SCANNING ${world.scan.site.name.toUpperCase()}…`, sub: world.scan.site.blurb };
-      world.bannerTime = 99;
-    }
-    return { screen: SCREEN_PLAY, best: score(world) };
-  }
-  const limit = reckless ? END_LIMIT_SECONDS : PLAY_SECONDS;
-  let ended = false;
-  for (let i = 0; i < limit / STEP; i += 1) {
-    const events = stepWorld(world, autopilot(world, reckless), STEP);
-    if (events & (EVENT_OVER | EVENT_WIN)) { ended = true; break; }
-  }
-  if (reckless && !ended) {
-    // The reckless run survived the belt: end it in the flare zone instead.
-    world.ship.x = SUN.x + SUN.flare - 40;
-    world.ship.y = SUN.y;
-    world.ship.vx = 0;
-    world.ship.vy = 0;
-    for (let i = 0; i < 120 / STEP && world.screen === SCREEN_PLAY; i += 1) {
-      stepWorld(world, { left: false, right: false, thrust: false, brake: false, boost: false, scan: false, waypoint: null }, STEP);
-    }
-  }
-  if (world.screen === SCREEN_PLAY) {
-    // Play scene that is still going: keep it in play, banner the progress.
-    world.banner = { text: `${world.sites.filter((s) => s.discovered).length} SITES CHARTED`, sub: 'The survey continues…' };
-    world.bannerTime = 99;
-  }
-  const screen = world.screen === 'over' ? SCREEN_OVER : world.screen === 'win' ? SCREEN_WIN : SCREEN_PLAY;
-  return { screen, best: score(world) };
+function stageCover(world) {
+  const thistledown = world.sites.find((s) => s.id === 'thistledown');
+  markCharted(world, ['aurelia']);
+  world.credits = 320;
+  world.science = 150;
+  world.lead = 'thistledown';
+  // The ship sits off Thistledown, nose on the planet, beam at 70%.
+  placeShip(world, thistledown.x - 190, thistledown.y - 90, Math.atan2(thistledown.y - (thistledown.y - 90), thistledown.x - (thistledown.x - 190)));
+  world.ship.thrusting = false;
+  world.scan = { site: thistledown, progress: 0.7 };
+  // Frame the shot between the sun and the planet: the sun top-centre, the
+  // ship mid-left, Thistledown lower-right.
+  world.camera.x = 1850;
+  world.camera.y = 1750;
+  // The comet crosses the frame's upper-left, its tail streaming away from
+  // the sun, so the frame holds motion, not just a parked ship.
+  world.comet.x = 1500;
+  world.comet.y = 1600;
+  world.comet.angle = 2.2;
+  // A few rocks and crystals drift into the frame's middle band, so the
+  // cover reads as a lived-in system, not a void.
+  const rocks = [[-450, -60], [-280, 130], [-560, 40], [-120, 220]];
+  rocks.forEach(([dx, dy], i) => { world.asteroids[i].x = thistledown.x + dx; world.asteroids[i].y = thistledown.y + dy; });
+  const gems = [[-350, -180], [-520, 90], [-300, 160], [-640, -40]];
+  gems.forEach(([dx, dy], i) => { world.crystals[i].x = thistledown.x + dx; world.crystals[i].y = thistledown.y + dy; });
+  world.flare = { phase: FLARE_WARN, t: 4 };
+  fillLog(world, [
+    { text: 'Charted Aurelia — Dune seas of gold glass, singing in the wind.', kind: 'find' },
+    { text: 'LEAD → Thistledown: The glass sings one note, over and over.', kind: 'lead' },
+    { text: 'Rich star-crystal from the Maw’s orbit (+50 credits).', kind: 'pickup' },
+    { text: 'Anomaly resolved: The Whisper — Something out here is answering back.', kind: 'find' },
+    { text: 'Fuel pod collected (+35 fuel).', kind: 'pickup' },
+    { text: 'Solar flare warning — the sun is about to erupt!', kind: 'warn' },
+  ]);
+  return { best: world.best };
+}
+
+/**
+ * The discovery: the card for the Hollow Choir is open — the new twelfth
+ * site, the end of the lead chain — the banner still up, the log's top line
+ * the chart itself, with the lead that closes the circle. The lower half
+ * gets company now: the comet crosses low, rocks and crystals spread across
+ * the bottom band, so the frame is a system, not a card on a void.
+ */
+function stageDiscovery(world) {
+  const choir = world.sites.find((s) => s.id === 'choir');
+  markCharted(world, ['aurelia', 'thistledown', 'vesper', 'kargol', 'mire', 'shroud', 'emberline', 'albatross', 'spire', 'mine', 'lantern', 'choir']);
+  world.credits = 940;
+  world.science = 720;
+  world.relicsFound = 1;
+  placeShip(world, choir.x + 180, choir.y + 120, Math.atan2(choir.y - (choir.y + 120), choir.x - (choir.x + 180)));
+  // Shift the frame left so the Choir sits fully in view instead of
+  // half-clipped against the right edge.
+  world.camera.x = world.ship.x - 120;
+  world.ship.thrusting = false;
+  world.scan = { site: null, progress: 0 };
+  // The lower half gets company: the comet crosses low and the rocks and
+  // crystals spread across the bottom band, so the frame is full below the
+  // card as well as above it.
+  const rocks = [[-500, 300], [-260, 380], [-700, 220], [120, 360], [-80, 430]];
+  rocks.forEach(([dx, dy], i) => { world.asteroids[i].x = choir.x + dx; world.asteroids[i].y = choir.y + dy; });
+  const gems = [[-420, 260], [-620, 340], [-340, 420], [40, 300]];
+  gems.forEach(([dx, dy], i) => { world.crystals[i].x = choir.x + dx; world.crystals[i].y = choir.y + dy; });
+  world.comet.x = choir.x - 420;
+  world.comet.y = choir.y + 320;
+  world.comet.angle = 2.6;
+  setBanner(world, 'THE HOLLOW CHOIR CHARTED', 'A derelict that hums in four-part harmony.');
+  setCard(world, 'The Hollow Choir', 'A derelict that hums in four-part harmony. No crew, no power, no explanation.', '+95 science · +150 cr', 'LEAD → Aurelia: The Choir’s last note is the first note of the glass on Aurelia. The system is a circle.');
+  fillLog(world, [
+    { text: 'Charted The Hollow Choir — A derelict that hums in four-part harmony.', kind: 'find' },
+    { text: 'LEAD → Aurelia: The Choir’s last note is the first note of the glass on Aurelia.', kind: 'lead' },
+    { text: 'Relic recovered: The First Map — A chart of this system, drawn before anyone lived here.', kind: 'find' },
+    { text: 'Charted The Pale Lantern — A lighthouse that outlived its crew.', kind: 'find' },
+    { text: 'Anomaly resolved: The Whisper — Something out here is answering back.', kind: 'find' },
+  ]);
+  return { best: world.best };
+}
+
+/**
+ * The flare: the sun is erupting, the danger ring swollen, the Kestrel
+ * boosting clear with its flame out — and a lifepod beacon is lit at the
+ * same time, so the frame holds both a threat and a rescue, with the nova
+ * clock still ticking above it all.
+ */
+function stageFlare(world) {
+  markCharted(world, ['aurelia', 'thistledown', 'vesper']);
+  world.credits = 260;
+  world.science = 190;
+  world.ship.hull = 78;
+  world.ship.fuel = 54;
+  // The ship rides the swollen flare ring, nose pointing away, boosting.
+  const sunX = 2000;
+  const sunY = 1500;
+  const a = -0.9;
+  placeShip(world, sunX + Math.cos(a) * 470, sunY + Math.sin(a) * 470, a);
+  // Nudge the frame down so Relay Spire clears the top bar instead of
+  // peeking over it, half-clipped, and right a touch so Port Meridian's
+  // label fits inside the left edge.
+  world.camera.y = world.ship.y + 90;
+  world.camera.x = world.ship.x - 40;
+  world.ship.thrusting = true;
+  world.ship.boosting = true;
+  world.ship.vx = Math.cos(a) * 240;
+  world.ship.vy = Math.sin(a) * 240;
+  world.flare = { phase: FLARE_ERUPT, t: 6 };
+  // A lifepod drifts just inside the frame, counting down.
+  Object.assign(world.beacon, { active: true, x: world.ship.x + 330, y: world.ship.y + 190, timer: 31, next: 75, id: 2 });
+  setBanner(world, 'SOLAR FLARE', 'The sun is burning — keep your distance');
+  fillLog(world, [
+    { text: 'Solar flare erupting! Stay clear of the sun.', kind: 'warn' },
+    { text: 'Distress beacon lit — a lifepod is drifting out there (45s).', kind: 'warn' },
+    { text: 'Charted Vesper — Storm bands that never stop turning.', kind: 'find' },
+    { text: 'Hull hit! Asteroid strike (-8 hull).', kind: 'warn' },
+    { text: 'Charted Thistledown — A shallow ocean world, warm rain, no shore in sight.', kind: 'find' },
+  ]);
+  return { best: world.best };
+}
+
+/** The title: the expedition's front door, over the live system. */
+function stageTitle(world) {
+  world.screen = 'title';
+  world.time = 0.5; // the PRESS ENTER line blinks on at this phase
+  world.nova.t = 300;
+  // The ship sits at its launch berth, nose away from the sun; the camera
+  // frames it with Port Meridian behind, Relay Spire's label clear of the
+  // top edge.
+  world.camera.x = world.ship.x;
+  world.camera.y = world.ship.y + 80;
+  return { best: world.best };
 }
