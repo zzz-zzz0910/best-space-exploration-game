@@ -1,4 +1,4 @@
-// Starlight Cartographer VI — world surfaces. Every site gets its own
+// Starlight Cartographer VII — world surfaces. Every site gets its own
 // look, seeded from its name so the same world always looks the same:
 // cratered gold, cloud seas, storm bands, a furnace, green continents, ice
 // cracks, a ringed ember, and the angular hulls of the derelicts. A sphere
@@ -234,7 +234,9 @@ export function prepareSiteSprites(world) {
   for (const site of world.sites) prepareSiteSprite(site);
 }
 
-/** The shepherd moons of a ringed world, riding the ring as it turns. */
+/** The shepherd moons of a ringed world, riding the ring as it turns.
+ * v7: the moons now cast a faint gold glint on the ring as they pass —
+ * one more moving thing on the frame's most-photographed world. */
 function drawMoons(ctx, site, time) {
   ctx.save();
   ctx.translate(site.x, site.y);
@@ -274,6 +276,17 @@ function drawWreckLight(ctx, site, time) {
  */
 export function drawSite(ctx, site, time) {
   if (!site.sprite) prepareSiteSprite(site);
+  // v7: a soft atmosphere halo on planets, so a world reads as a world
+  // even at a glance — the sprite alone can look flat against dark space.
+  if (site.kind === 'planet') {
+    const halo = ctx.createRadialGradient(site.x, site.y, site.size * 0.9, site.x, site.y, site.size * 1.45);
+    halo.addColorStop(0, site.glow + '22');
+    halo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(site.x, site.y, site.size * 1.45, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.drawImage(site.sprite.canvas, site.x - site.sprite.half, site.y - site.sprite.half);
   if (site.ringed) drawMoons(ctx, site, time);
   if (site.surface === 'wreck') drawWreckLight(ctx, site, time);

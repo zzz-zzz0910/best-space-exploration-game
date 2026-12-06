@@ -1,12 +1,13 @@
-// Starlight Cartographer VI — The Dying Sun Survey. Tuning constants.
-// One file holds every number the world, the hazards and the renderer agree
-// on, so balancing the game means editing this file and nothing else.
-// v6 is the fresh-eyes pass: the numbers are v5's, the changes are about
-// the first minute — the launch settles to a cruise instead of rocketing
-// off, and the expedition opens on its first lead. The system is the
-// Heliotrope: a sun with five minutes left to live, twelve places worth
-// reaching, and a story that runs in a circle — every find points at the
-// next one, the way a good mystery does.
+// Starlight Cartographer VII — The Dying Sun Survey. Every number the
+// simulation, the hazards and the renderer agree on lives in this one file,
+// so balancing the game means editing here and nowhere else.
+//
+// The system is the Heliotrope: a sun with five minutes left to live,
+// twelve places worth reaching, and a story that runs in a circle — every
+// find points at the next one, the way a good mystery does. v7 is the
+// readability pass: the numbers are v6's, the changes are about the first
+// ten seconds — a mission line a stranger can repeat, hints that teach by
+// doing, and a scan prompt you cannot miss.
 export const VIEW = { width: 1280, height: 800 };
 export const WORLD = { width: 4000, height: 3000 };
 export const STEP = 1 / 60;
@@ -24,15 +25,14 @@ export const SHIP = {
   hull: 100,
   fuel: 100,
   // The speed the launch settles to: fast enough to feel like flying, slow
-  // enough to steer. The old launch ended at 564 — faster than the game's
-  // own top speed — and the pilot took the stick while the system slid
-  // past. The launch now bleeds down to this cruise before it hands over.
+  // enough to steer. The launch only adds speed for its first half; the
+  // second half bleeds it down to this cruise before the pilot takes over.
   cruiseSpeed: 230,
 };
 export const SCAN = { range: 180, seconds: 2.0 };
 // Docking is free: Port Meridian is home. The price of docking is the time
-// it costs to fly back, not credits — the old refuel/repair charges were a
-// fake economy (free when broke), so they are gone, not repriced.
+// it costs to fly back, not credits — a refuel charge was a fake economy
+// (free when broke), so it is gone, not repriced.
 export const DOCK = { range: 190, repairAmount: 30 };
 export const PICKUP = { radius: 26, crystalCredits: 25, fuelAmount: 35 };
 export const ASTEROID_HIT = 8;
@@ -42,12 +42,12 @@ export const ANOMALY = { science: 60, yield: 90, count: 4 };
 export const COMET = { science: 100, yield: 150, period: 95, orbitA: 1650, orbitB: 1050 };
 export const RELIC = { science: 150, yield: 200, score: 250 };
 
-// The Maw: a black hole off the shipping lanes, squatting in the system's
-// quiet south-west corner, away from the main survey routes. It drags ships
-// in and shreds hulls that come too close — but the star-crystals caught in
+// The Maw: a black hole off the shipping lanes, in the system's quiet
+// south-west corner, away from the main survey routes. It drags ships in
+// and shreds hulls that come too close — but the star-crystals caught in
 // its orbit are the richest in the system, and one relic sleeps in its
-// shadow. The pull is strong, but a ship on plain thrust can always fight
-// free of it: the Maw is a hazard, not a trap.
+// shadow. The pull is strong, but plain thrust can always fight free of
+// it: the Maw is a hazard, not a trap.
 export const MAW = { x: 600, y: 2400, radius: 46, pullRadius: 560, killRadius: 170, pull: 260, burn: 10 };
 // Solar flares run on a cycle: a warning, then the sun's danger ring swells
 // and burns three times as hard, then calm returns.
@@ -57,19 +57,16 @@ export const FLARE = { cycle: 55, warn: 6, erupt: 10, burn: 18 };
 export const BEACON = { science: 150, yield: 200, lifetime: 45, interval: 75, firstIn: 40 };
 // The Dying Sun: the whole expedition runs against this clock. At zero the
 // sun goes nova and the run ends in a final transmission. Dock home before
-// then to bank your haul — every second left is worth credits, and v6 pays
-// three per second, so cutting a run short to come home is a real choice
-// against risking the nova for one more site.
-export const NOVA = { seconds: 300, warnAt: 60, dockBonusPerSecond: 3 };
+// then to bank your haul — every second left is worth credits, three per
+// second, so cutting a run short to come home is a real choice against
+// risking the nova for one more site.
+export const NOVA = { seconds: 300, warnAt: 60, amberAt: 120, dockBonusPerSecond: 3 };
 
 // The twelve places worth reaching: seven planets and five derelicts. Each
 // one carries its own fiction, colour and surface — and a lead, a hint that
 // points at the next find, so the survey reads like one story told in
 // twelve chapters. The last lead points back to the first: the system is a
-// circle, and the circle is the mystery. One lead was rewritten for the
-// log: the Albatross used to quote its own logbook inside its lead, which
-// broke in half when the log trimmed it to one clause — it now says the
-// same thing in plain words.
+// circle, and the circle is the mystery.
 export const SITES = [
   { id: 'aurelia', kind: 'planet', name: 'Aurelia', orbit: 540, angle: 0.5, size: 60, surface: 'craters', color: '#e8b34b', deep: '#8a5f16', glow: '#f7d774', blurb: 'Dune seas of gold glass, singing in the wind.', lead: 'The glass sings one note, over and over — the old charts call it the Thistledown chord.', leadTo: 'thistledown', science: 40, yield: 60 },
   { id: 'thistledown', kind: 'planet', name: 'Thistledown', orbit: 660, angle: 1.6, size: 72, surface: 'clouds', color: '#3fb8a6', deep: '#14584e', glow: '#7fe0d2', blurb: 'A shallow ocean world, warm rain, no shore in sight.', lead: 'The rain falls upward when Vesper’s storm turns. The storm is listening.', leadTo: 'vesper', science: 50, yield: 80 },
@@ -99,6 +96,20 @@ export const ANOMALIES = [
   { id: 'quiet', name: 'The Quiet Signal', blurb: 'A beacon with no sender, counting down from nothing.' },
   { id: 'echo', name: 'The Long Echo', blurb: 'Your own engine note, coming back a minute late.' },
 ];
+// The mission line: the whole game in one sentence, short enough to
+// repeat. It is the title screen's lead line and the README's first line.
+export const MISSION = 'FIVE MINUTES TO SAVE TWELVE WORLDS.';
+
+// The first-minute hints: three short lessons, each taught by doing. The
+// first appears at launch and leaves once the pilot flies; the second
+// appears near the first world and leaves once something is charted; the
+// third appears after the first chart and leaves once the pilot docks.
+export const HINTS = {
+  fly: 'WASD to fly — follow the gold ring',
+  scan: 'Hold E near a world to scan it',
+  dock: 'Dock at Port Meridian to refuel — ENTER to finish when docked',
+};
+
 // Three relics, the rarest finds in the Heliotrope. Each one is parked near
 // a hazard on purpose: the best stories are always told in dangerous places.
 // One sleeps in the Maw's shadow, one rides the asteroid belt, one hugs the

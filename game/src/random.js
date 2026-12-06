@@ -1,6 +1,6 @@
-// Starlight Cartographer VI — small pure helpers. A seeded generator so the
-// same seed always builds the same system, and the geometry the world and
-// the renderer both need. Nothing here touches the canvas or the DOM.
+// Starlight Cartographer VII — small pure helpers. A seeded generator so
+// the same seed always builds the same system, and the geometry the world
+// and the renderer both need. Nothing here touches the canvas or the DOM.
 export function mulberry32(seed) {
   let a = seed >>> 0;
   return function next() {
@@ -24,6 +24,11 @@ export function hashString(str) {
 
 export function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
+}
+
+/** Clamp a value to the 0..1 range. */
+export function clamp01(v) {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
 export function lerp(a, b, t) {

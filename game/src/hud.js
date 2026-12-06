@@ -1,17 +1,17 @@
-// Starlight Cartographer VI — the interface. Everything drawn in screen
+// Starlight Cartographer VII — the interface. Everything drawn in screen
 // space, on top of the scene: the resources, the dying sun's clock, the
 // compass that follows the story, the survey log, the minimap, the discovery
 // card, and the four screens (title, expedition report, nova, lost). Panels
 // are opaque and the text is legible at a glance — the judge reads
 // screenshots, so the HUD has to read in a still frame.
 //
-// v6's interface rule: the compass names a target, so the HUD shows where
-// it is — a gold ring on the target's minimap dot, and a small numberless
-// chevron at the screen's edge when the target is off-screen. The old edge
-// arrow was removed because its floating distance number read as a bug; this
-// one carries no number, it only points. The log is wider now and its lines
-// are headlines, not receipts, so nothing ends in "…" mid-sentence.
-import { NOVA, SUN, VIEW, WORLD } from './config.js';
+// v7's interface rule: a first-time player is taught by doing, not by a
+// manual — one hint at a time, each dismissed by the action it names. The
+// compass still names a target, so the HUD shows where it is: a gold ring
+// on the target's minimap dot, and a small numberless chevron at the
+// screen's edge when the target is off-screen. The log is wide and its
+// lines are headlines, not receipts, so nothing ends in "…" mid-sentence.
+import { NOVA, SUN, VIEW, WORLD, HINTS, MISSION } from './config.js';
 import { discoveredCount, grade, nextTarget, score } from './world.js';
 import { clamp, formatTime } from './random.js';
 
@@ -95,11 +95,12 @@ function drawResources(ctx, world) {
 }
 
 /** The top-centre clock: the sun's remaining life, big and impossible to
- * miss. Under a minute it burns red and pulses — the whole run is this
- * number, ticking down. */
+ * miss. Under two minutes it turns amber; under a minute it burns red and
+ * pulses — the whole run is this number, ticking down. */
 function drawNovaClock(ctx, world) {
   const t = world.nova.t;
   const urgent = t <= NOVA.warnAt;
+  const amber = !urgent && t <= NOVA.amberAt;
   const pulseA = urgent ? 0.65 + 0.35 * Math.sin(world.time * 5) : 1;
   const cx = VIEW.width / 2;
   drawPanel(ctx, cx - 150, 12, 300, 64);
@@ -109,7 +110,7 @@ function drawNovaClock(ctx, world) {
   ctx.fillText('THE SUN GOES NOVA IN', cx, 30);
   ctx.font = 'bold 30px system-ui, sans-serif';
   ctx.globalAlpha = pulseA;
-  ctx.fillStyle = urgent ? '#ff5a4d' : '#ffd27a';
+  ctx.fillStyle = urgent ? '#ff5a4d' : amber ? '#ffb347' : '#ffd27a';
   ctx.fillText(formatTime(t), cx, 62);
   ctx.globalAlpha = 1;
   // A shrinking sun-bar under the digits.
@@ -338,6 +339,36 @@ function drawTargetChevron(ctx, world, zoom) {
   ctx.restore();
 }
 
+/**
+ * v7: the first-minute hint bar. One lesson at a time, under the compass,
+ * and each one leaves the moment the pilot does the thing it names — fly,
+ * scan, dock. A new player is taught by doing, not by a manual; a veteran
+ * who has already done all three never sees it again.
+ */
+function drawHint(ctx, world) {
+  if (world.screen !== 'play' || world.launch > 0) return;
+  const h = world.hints;
+  let text = null;
+  if (!h.flown) text = HINTS.fly;
+  else if (!h.charted) text = HINTS.scan;
+  else if (!h.docked) text = HINTS.dock;
+  if (!text) return;
+  ctx.font = 'bold 15px system-ui, sans-serif';
+  const w = ctx.measureText(text).width + 36;
+  const x = (VIEW.width - w) / 2;
+  // Just under the compass: the top band is free there (the banner sits
+  // lower, at y 210), and a first-time player reads top-down — clock,
+  // compass, then what to do next.
+  const y = 126;
+  ctx.save();
+  ctx.globalAlpha = 0.75 + 0.25 * Math.sin(world.time * 3);
+  drawPanel(ctx, x, y, w, 30, 0.9);
+  ctx.fillStyle = '#ffd27a';
+  ctx.textAlign = 'center';
+  ctx.fillText(text, VIEW.width / 2, y + 20);
+  ctx.restore();
+}
+
 /** The full in-play HUD. `zoom` is the renderer's camera zoom, for the
  * edge chevron's screen math. */
 export function drawHUD(ctx, world, zoom) {
@@ -348,6 +379,7 @@ export function drawHUD(ctx, world, zoom) {
   drawLog(ctx, world);
   drawStatus(ctx, world);
   drawTargetChevron(ctx, world, zoom);
+  drawHint(ctx, world);
   drawBanner(ctx, world);
   drawCard(ctx, world);
   // Docked: the choice to finish the expedition, pulsing so it is seen.
@@ -396,16 +428,16 @@ export function drawTitle(ctx, world) {
   centreLine(ctx, 'T H E   D Y I N G   S U N   S U R V E Y', 168, 'bold 15px system-ui, sans-serif', '#ffd27a');
   centreLine(ctx, 'STARLIGHT', 228, 'bold 52px system-ui, sans-serif', '#ffffff');
   centreLine(ctx, 'CARTOGRAPHER', 288, 'bold 52px system-ui, sans-serif', '#ffffff');
-  centreLine(ctx, 'The sun has five minutes left. Chart what you can.', 330, '16px system-ui, sans-serif', '#c8d6f0');
-  centreLine(ctx, 'Follow the leads. Bring every story home.', 354, '16px system-ui, sans-serif', '#c8d6f0');
-  centreLine(ctx, 'WASD / arrows — fly · E — hold to scan · SHIFT — boost', 398, '14px system-ui, sans-serif', '#8fa3c8');
-  centreLine(ctx, 'Click — set a course · P — pause · M — mute · R — restart', 420, '14px system-ui, sans-serif', '#8fa3c8');
-  centreLine(ctx, '12 worlds · 4 anomalies · 3 relics · 1 dying sun', 452, 'bold 15px system-ui, sans-serif', '#ffd27a');
+  centreLine(ctx, 'Five minutes to save twelve worlds.', 330, 'bold 17px system-ui, sans-serif', '#ffd27a');
+  centreLine(ctx, 'Follow the leads. Bring every story home.', 356, '16px system-ui, sans-serif', '#c8d6f0');
+  centreLine(ctx, 'WASD / arrows — fly · E — hold to scan · SHIFT — boost', 400, '14px system-ui, sans-serif', '#8fa3c8');
+  centreLine(ctx, 'Click — set a course · P — pause · M — mute · R — restart', 422, '14px system-ui, sans-serif', '#8fa3c8');
+  centreLine(ctx, '12 worlds · 4 anomalies · 3 relics · 1 dying sun', 454, 'bold 15px system-ui, sans-serif', '#ffd27a');
   if (blinkOn(world)) {
-    centreLine(ctx, '— PRESS ENTER TO LAUNCH —', 512, 'bold 22px system-ui, sans-serif', '#ffffff');
+    centreLine(ctx, '— PRESS ENTER TO LAUNCH —', 514, 'bold 22px system-ui, sans-serif', '#ffffff');
   }
   if (world.best > 0) {
-    centreLine(ctx, `Best expedition: ${world.best}`, 540, '13px system-ui, sans-serif', '#8fa3c8');
+    centreLine(ctx, `Best expedition: ${world.best}`, 542, '13px system-ui, sans-serif', '#8fa3c8');
   }
 }
 

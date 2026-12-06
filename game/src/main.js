@@ -1,4 +1,4 @@
-// Starlight Cartographer VI — entry point. Owns the game loop, the screen
+// Starlight Cartographer VII — entry point. Owns the game loop, the screen
 // state machine (title → play → win/nova/over → restart), the launch
 // cinematic, the camera zoom, keyboard shortcuts, the ?shot= screenshot
 // mode, and the wiring between input, world, audio and the renderer. The
@@ -8,7 +8,7 @@ import { attachInput, createInput, releaseAll } from './input.js';
 import { addLog, createWorld, finishExpedition, nextTarget, resetWorld, score, stepWorld, EVENT_BEACON, EVENT_DISCOVERED, EVENT_DOCKED, EVENT_FLARE, EVENT_HIT, EVENT_NOVA, EVENT_PICKUP, EVENT_RELIC } from './world.js';
 import { render, prepareSprites } from './render.js';
 import { drawNova, drawOver, drawTitle, drawWin, drawHUD } from './hud.js';
-import { createAudio, playDiscovery, playDock, playFlare, playHit, playNova, playPickup, setMuted, setSignal, setThrustHum, unlockAudio } from './audio.js';
+import { createAudio, playDiscovery, playDock, playFlare, playHintDone, playHit, playNova, playPickup, setMuted, setSignal, setThrustHum, unlockAudio } from './audio.js';
 import { stageShot } from './shots.js';
 
 const params = new URLSearchParams(window.location.search);
@@ -27,6 +27,10 @@ const audio = createAudio();
 let paused = false;
 let last = performance.now();
 let acc = 0;
+// v7: which of the three first-minute lessons the pilot has already done.
+// When one flips, the game plays a small bright note — the game noticing
+// the pilot learned something.
+const hintsDone = { flown: false, charted: false, docked: false };
 
 /** The camera zoom: the launch pulls back from the dock, and speed pulls
  * the frame a little wider still, so the system's scale is something you
@@ -49,6 +53,9 @@ function startGame() {
   world.lead = 'aurelia';
   addLog(world, 'Expedition launched. The sun has 5:00 left — chart what you can, then dock home.', 'info');
   addLog(world, 'LEAD → Aurelia: The glass sings one note, over and over.', 'lead');
+  hintsDone.flown = false;
+  hintsDone.charted = false;
+  hintsDone.docked = false;
   releaseAll(input);
   unlockAudio(audio);
 }
@@ -62,7 +69,13 @@ function togglePause() {
 
 function onClick(x, y) {
   unlockAudio(audio);
-  if (world.screen !== 'play' || paused) return;
+  // A click anywhere on a non-play screen starts the game — a mouse-only
+  // player should not have to find the Enter key to launch.
+  if (world.screen !== 'play') {
+    if (!paused) startGame();
+    return;
+  }
+  if (paused) return;
   // Click sets a navigation waypoint in world coordinates.
   const zoom = zoomFor(world);
   const vw = VIEW.width / zoom;
@@ -116,6 +129,14 @@ function frame(now) {
       if (events & EVENT_BEACON) playDiscovery(audio);
       if (events & EVENT_RELIC) playDiscovery(audio);
       if (events & EVENT_NOVA) playNova(audio);
+      // A lesson learned: one bright note when a first-minute hint's
+      // action is done for the first time.
+      for (const key of ['flown', 'charted', 'docked']) {
+        if (world.hints[key] && !hintsDone[key]) {
+          hintsDone[key] = true;
+          playHintDone(audio);
+        }
+      }
       setThrustHum(audio, world.ship.thrusting && world.screen === 'play');
       if (world.screen !== 'play') {
         setThrustHum(audio, false);

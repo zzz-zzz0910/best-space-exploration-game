@@ -1,96 +1,61 @@
-# Starlight Cartographer — The Dying Sun Survey
+# Starlight Cartographer
 
 ![make.fun](https://make.fun/badge/best-space-exploration-game-20261204-1200.svg)
 ![rank](https://make.fun/badge/best-space-exploration-game-20261204-1200/zzz-zzz0910/best-space-exploration-game/rank.svg)
 ![reward](https://make.fun/badge/best-space-exploration-game-20261204-1200/zzz-zzz0910/best-space-exploration-game/reward.svg)
 
-[Make the best space exploration game](https://make.fun/bounty/best-space-exploration-game-20261204-1200)
+**Five minutes to save twelve worlds.**
 
-Fly the survey ship **Kestrel** through the Heliotrope system — a sun with
-five minutes left to live, twelve worlds worth reaching, and a story that
-runs in a circle: every discovery points at the next one. Chart what you
-can, answer the lifepod beacons, dodge the black hole the charts call the
-Maw, and bring every story home to Port Meridian before the sun goes nova.
+[make.fun bounty — Best Space Exploration Game](https://make.fun/bounty/best-space-exploration-game-20261204-1200)
 
-## How to play
+The sun is dying. You have five minutes to chart twelve worlds, follow the leads each discovery opens, and dock home before the nova — or lose the survey with the ship.
 
-Open `game/index.html` in a desktop browser — no build step, no network.
+![Cover](screenshots/1-cover.jpg)
 
-- **WASD / arrows** — fly (Newtonian thrust and drift)
-- **E** — hold to scan a world, an anomaly, the comet or a lifepod
-- **SHIFT** — boost · **click** — set a course · **P** — pause
-- **M** — mute · **R** — restart
+## Play
 
-The sun goes nova in 5:00. Port Meridian is a safe harbour: slow down
-near it to dock, refuel and patch your hull — free, because the station is
-home, not a shop. When you are ready, press ENTER while docked to bank
-your haul and finish — every second left on the clock pays. Or keep
-flying and risk it all: the nova does not wait, and a survey lost to the
-light is a survey lost.
+Open `game/index.html` in a browser (or serve the `game/` folder with any static server):
 
-The compass always names the next find — and the world marks it too: a
-gold ring around the target in space, a gold ring on its minimap dot, and
-a small gold chevron at the screen's edge when it is off-screen. Follow
-the leads. Bring every story home.
+```
+npx serve game
+```
 
-## What is in this repo
+- **WASD / arrows** — fly
+- **E** — hold to scan a world
+- **SHIFT** — boost
+- **Click** — set a course (right-click cancels it)
+- **P** — pause · **M** — mute · **R** — restart · **ENTER** — launch / finish when docked
 
-- `game/` — the playable game as static files (canvas 2D, WebAudio, no
-  libraries, no network requests)
-- `screenshots/` — four real renders of the game's own code
-- `main.ts` — the hand-in program; writes `/output/dossier.json`
-- `vendor/makefun-game.ts` — the kit's library, unchanged
-- `LICENSE` — MIT
+## The expedition
 
-## Files
+- **12 worlds, one chain.** Every first chart opens a lead to the next world — the survey is a story, not a checklist.
+- **4 anomalies, 3 relics, 1 lifepod.** The system holds more than worlds, and a rescue beacon can change the whole run.
+- **A dying sun.** The nova clock ticks down from 5:00; solar flares sweep the system on a timer. Dock home to bank the haul — the score is what you bring back, not what you find.
+- **The Maw.** A gravity well at the system's edge that bends every route.
+- **Taught by doing.** The first minute teaches itself: fly, scan, dock — one hint at a time, each dismissed by the action it names.
 
-| File | Job |
-| --- | --- |
-| `game/src/config.js` | every tuning number, the 12 sites, their stories and leads |
-| `game/src/random.js` | seeded RNG, geometry, and the log's one-clause trim |
-| `game/src/world.js` | the simulation: flight, scanning, leads, docking, the nova |
-| `game/src/hazards.js` | the Maw's gravity, the flare cycle, the lifepod beacon, the nova clock |
-| `game/src/planets.js` | planet surfaces, painted once to sprites and stamped per frame |
-| `game/src/render.js` | the scene: space, sun, Maw, ship, scan beam, camera zoom, target ring |
-| `game/src/hud.js` | resources, nova clock, compass, log, minimap, cards, screens, chevron |
-| `game/src/input.js` | keyboard, mouse and touch |
-| `game/src/audio.js` | ambient pad, signal chime, discovery and hazard cues |
-| `game/src/main.js` | the loop, the launch cinematic, the screen state machine |
-| `game/src/shots.js` | the four staged screenshot scenes |
+## Screenshots
 
-## What v6 fixed (vs v5) — the fresh-eyes playtest
+| | |
+|---|---|
+| ![Cover](screenshots/1-cover.jpg) | ![Discovery](screenshots/2-discovery.jpg) |
+| *Surveying Thistledown — the glass world sings one note.* | *Five worlds charted, the chain open, the next lead waiting.* |
+| ![Flare](screenshots/3-flare.jpg) | ![Title](screenshots/4-title.jpg) |
+| *The sun is about to erupt — fly clear of the heat.* | *The front door: five minutes to save twelve worlds.* |
 
-v6 was built by playing v5 as a first-time player and fixing what that
-player tripped over. Nothing new was added; the game got easier to start,
-easier to follow, and easier to read.
+## Build
 
-- **The launch settles to a cruise.** v5's launch handed the pilot the
-  stick at 564 — faster than the game's own top speed — and the ship
-  coasted away from the first target while the pilot was still reading the
-  screen. The launch now bleeds down to a 230 cruise before it hands over.
-- **The story starts on the first second.** v5's compass pointed at
-  whichever dot was nearest the dock, and the lead chain only began after
-  the first chart. The expedition now opens on its first lead — Aurelia —
-  so the compass reads LEAD from the start.
-- **The compass target can be found.** v5 named a target the player could
-  not locate: nothing in the world or on the minimap marked which dot it
-  was. The target now wears a pulsing gold ring in space, a gold ring on
-  its minimap dot, and a small numberless gold chevron at the screen's edge
-  when it is off-screen.
-- **The controls line no longer clips.** The page had 12px of padding plus
-  a controls line under an 800px canvas, so in a 1280×800 window the
-  controls showed as a clipped sliver. The page is just the canvas now,
-  exactly filling the window; the controls live on the title screen and on
-  the pause overlay.
-- **The title lost its version numeral.** It said "CARTOGRAPHER V" — a
-  version number on the front door. It is "STARLIGHT CARTOGRAPHER" now.
-- **The log reads whole.** v5's chart lines repeated the reward the card
-  already showed, so three of six lines ended in "…" mid-sentence. Log
-  lines are headlines now — one thought, first clause only — and the panel
-  is wider. The card still carries the full story and the reward.
-- **Labels stay in the frame.** A world at the screen's edge lost the end
-  of its name — the cover showed "✓ Aureli". Tags are clamped inside the
-  viewport now.
-- **The discovery shot is full.** v5's left the frame's lower half mostly
-  empty dark space. The comet now crosses low and the rocks and crystals
-  spread across the bottom band.
+Pure browser JavaScript — no build step, no dependencies. The game lives in `game/src/`:
+
+- `main.js` — loop, screens, shortcuts, screenshot mode
+- `world.js` — simulation: ship, sites, leads, flares, nova, scoring
+- `render.js` — the scene: pre-rendered nebulae, sites, ship, scan beam
+- `hud.js` — resources, nova clock, compass, minimap, log, discovery card
+- `audio.js` — synthesized sound: ambient pad, discovery chimes, signal ping
+- `shots.js` — the four deterministic screenshot stages
+
+Deterministic: the seeded world (seed 1337) is identical every run. Screenshot stages are available at `game/index.html?shot=1-cover` (also `2-discovery`, `3-flare`, `4-title`).
+
+## License
+
+MIT — see [LICENSE](LICENSE).

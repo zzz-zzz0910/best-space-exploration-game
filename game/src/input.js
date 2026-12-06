@@ -1,4 +1,4 @@
-// Starlight Cartographer VI — input. Keyboard and mouse, plain state: the
+// Starlight Cartographer VII — input. Keyboard and mouse, plain state: the
 // world reads `left, right, thrust, brake, boost, scan, waypoint` every
 // step, and the autopilot writes the same shape, so a human and a test drive
 // the same code. The canvas owns the listeners; the game owns the meaning.
@@ -52,6 +52,12 @@ export function attachInput(input, canvas, handlers) {
     if (handlers.key) handlers.key(e.code, false);
   });
   window.addEventListener('blur', () => releaseAll(input));
+  // A right-click also clears a stale waypoint: a pilot who clicked the
+  // wrong side of the system can take the order back without flying there.
+  canvas.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    input.waypoint = null;
+  });
   canvas.addEventListener('mousedown', (e) => {
     const rect = canvas.getBoundingClientRect();
     const x = ((e.clientX - rect.left) / rect.width) * 1280;

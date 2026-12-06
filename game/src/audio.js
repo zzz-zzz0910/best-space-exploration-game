@@ -1,4 +1,4 @@
-// Starlight Cartographer VI — sound, synthesized live, no audio files.
+// Starlight Cartographer VII — sound, synthesized live, no audio files.
 // A slow ambient pad sits under the whole expedition; short cues mark the
 // things that matter; a signal chime does the guiding, pinging faster and
 // higher as the ship closes on its target — the way a survey scope leads a
@@ -134,6 +134,14 @@ export function playDiscovery(audio) {
     [523.25, 0.5, 'sine', 0.11, 0],
     [659.25, 0.5, 'sine', 0.11, 0.09],
     [783.99, 0.7, 'sine', 0.12, 0.18],
+  ]);
+}
+
+/** v7: one bright note when a hint's lesson is done — the game notices the
+ * pilot learned something. Quiet on purpose: a lesson is a small thing. */
+export function playHintDone(audio) {
+  playPhrase(audio, [
+    [1046.5, 0.3, 'sine', 0.05, 0],
   ]);
 }
 

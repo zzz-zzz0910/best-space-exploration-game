@@ -1,4 +1,4 @@
-// Starlight Cartographer VI — The Dying Sun Survey. The world. Builds the
+// Starlight Cartographer VII — The Dying Sun Survey. The world. Builds the
 // Heliotrope system from a seed and steps it forward: Newtonian flight,
 // scanning, pickups, asteroid hits, docking at Port Meridian, the leads that
 // chain one discovery to the next, and the sun's death at the end of the
@@ -184,7 +184,7 @@ export function createWorld(seed) {
   // The launch lane: the ship starts on the far side of Port Meridian from
   // the sun, 200 out — just outside the dock ring, and far outside the sun's
   // flare zone, so a pilot who does not touch the controls is safe until
-  // the first flare. (The old spawn sat inside the erupted flare ring.)
+  // the first flare.
   const homeDx = home.x - SUN.x;
   const homeDy = home.y - SUN.y;
   const homeDist = Math.hypot(homeDx, homeDy);
@@ -216,6 +216,11 @@ export function createWorld(seed) {
     scan: { site: null, progress: 0 },
     screen: 'title', overReason: '', stranded: 0, docked: false, launch: 0,
     lead: null, dockBonus: 0,
+    // v7 onboarding: three lessons, each taught by doing. `flown` leaves
+    // once the pilot first thrusts, `charted` once the first find is
+    // charted, `docked` once the pilot first moors at Port Meridian. The
+    // HUD shows one hint at a time and stops when all three are done.
+    hints: { flown: false, charted: false, docked: false },
     camera: { x: home.x, y: home.y },
     best: 0,
   };
@@ -368,13 +373,21 @@ function nearestScannable(world, maxRange) {
 }
 
 /**
+ * v7: the nearest uncharted find inside scan range, or null. The renderer
+ * uses it for the "HOLD E TO SCAN" prompt — the scan step itself keeps its
+ * own, stickier target, so this is a read-only question, never a second
+ * scan state.
+ */
+export function scannableInRange(world) {
+  return nearestScannable(world, SCAN.range);
+}
+
+/**
  * The launch: the first seconds are a cinematic, not a flight. The ship
  * pulls away from the dock on its own, the camera draws back, and the sun's
  * clock does not start until the pilot has the stick. The first half of the
  * launch adds speed; the second half bleeds it down to a cruise the pilot
- * can steer — the old launch handed over at 564, faster than the game's own
- * top speed, and the ship coasted away from the first lead while the pilot
- * was still reading the screen. Returns true while the launch is still running.
+ * can steer. Returns true while the launch is still running.
  */
 function runLaunch(world, dt) {
   if (world.launch <= 0) return false;
@@ -500,6 +513,7 @@ function flyShip(world, input, dt) {
   const boosting = wantThrust && input.boost && ship.fuel > 0;
   ship.thrusting = wantThrust && ship.fuel > 0;
   ship.boosting = boosting;
+  if (ship.thrusting) world.hints.flown = true;
   if (ship.thrusting) {
     const accel = SHIP.thrust * (boosting ? SHIP.boost : 1);
     ship.vx += Math.cos(ship.angle) * accel * dt;
@@ -647,6 +661,7 @@ function collectPickups(world) {
 /** Finish a scan: pay out the find, open the next chapter of the story. */
 function completeScan(world, target) {
   let events = EVENT_DISCOVERED;
+  world.hints.charted = true;
   world.science += target.science;
   world.credits += target.yield;
   world.scan = { site: null, progress: 0 };
@@ -734,6 +749,7 @@ function dockStep(world, input) {
   const dockSpeed = Math.hypot(world.ship.vx, world.ship.vy);
   world.docked = homeD < DOCK.range && dockSpeed < 60;
   if (!world.docked || wasDocked) return EVENT_NONE;
+  world.hints.docked = true;
   // Moored is moored: drop the stale waypoint, or the moment the pilot
   // releases the brake the ship throttles straight through the station
   // and out of the dock again.

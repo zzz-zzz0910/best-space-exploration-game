@@ -1,24 +1,38 @@
-/* Starlight Cartographer VI — the page. One job: put the 1280x800 canvas
-   on screen with nothing clipped and nothing scrolling. The old layout had
-   12px of padding around the canvas plus a controls line underneath it, so
-   in a 1280x800 browser window the controls line was pushed below the fold
-   and showed as a clipped sliver — and the canvas itself was 12px short.
-   The controls now live where they belong: on the title screen and on the
-   pause overlay, drawn by the game. The page is just the canvas, centred,
-   exactly filling the window at 1280x800. */
+/* Starlight Cartographer VII — the page around the canvas. One job: put the
+   game in the middle of the window, dark, with nothing else competing for
+   the eye. The canvas is 1280x800 and scales to fit; the page never scrolls. */
 * { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; background: #02040a; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: #02040a;
+  overflow: hidden;
+}
+
 body {
-  min-height: 100vh;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: #c8d6f0;
+}
+
+.stage {
+  height: 100vh;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-family: system-ui, -apple-system, sans-serif;
 }
-main { padding: 0; text-align: center; line-height: 0; }
+
 canvas {
   display: block;
-  width: min(1280px, 100vw);
+  max-width: 100vw;
+  max-height: 100vh;
+  width: auto;
   height: auto;
   background: #02040a;
+  /* A thin cyan edge and a soft glow: the canvas reads as a window into
+     space, not a black rectangle on a black page. */
+  border: 1px solid rgba(125, 216, 255, 0.25);
+  border-radius: 6px;
+  box-shadow: 0 0 48px rgba(80, 140, 255, 0.18);
 }

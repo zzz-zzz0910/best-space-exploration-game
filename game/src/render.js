@@ -1,4 +1,4 @@
-// Starlight Cartographer VI — the scene. Draws the Heliotrope system the
+// Starlight Cartographer VII — the scene. Draws the Heliotrope system the
 // way a surveyor sees it: deep space, the dying sun, the Maw, twelve worlds
 // with real surfaces, and one small ship with a long way to go. The camera
 // carries a zoom: the launch pulls back from the dock, and speed pulls the
@@ -8,11 +8,11 @@
 // The compass names a target, so the scene marks it: the current target
 // wears a pulsing gold ring in the world, so a pilot can find it by looking
 // — not by guessing which dot on the minimap it is.
-import { WORLD, VIEW, SUN, MAW } from './config.js';
+import { WORLD, VIEW, SUN, MAW, SCAN } from './config.js';
 import { pulse, clamp } from './random.js';
 import { prepareSiteSprites, drawSite } from './planets.js';
 import { flareRadius } from './hazards.js';
-import { nextTarget } from './world.js';
+import { nextTarget, scannableInRange } from './world.js';
 
 /** True when a circle of radius `r` around (x, y) touches the view. */
 function inView(view, x, y, r) {
@@ -220,8 +220,7 @@ function drawHome(ctx, world) {
 
 /**
  * A name tag under a world. The tag is clamped inside the frame: a world
- * sitting at the screen's edge used to lose the end of its name — the cover
- * shot showed "✓ Aureli" with the last letters off the frame. The tag
+ * sitting at the screen's edge used to lose the end of its name. The tag
  * slides inward instead, and never above the top of the frame.
  */
 function drawLabel(ctx, view, x, y, text, color, size) {
@@ -229,11 +228,15 @@ function drawLabel(ctx, view, x, y, text, color, size) {
   ctx.textAlign = 'center';
   const w = ctx.measureText(text).width;
   // Clamp the tag inside the frame with room to breathe: a world at the
-  // screen's edge used to lose the end of its name ("✓ Aureli" on the
-  // cover), and a tag pinned hard to the bottom edge read as clipped even
-  // when it technically fit. The whole 17px tag box sits inside the frame.
+  // screen's edge used to lose the end of its name, and a tag pinned hard
+  // to the bottom edge read as clipped even when it technically fit. The
+  // whole 17px tag box sits inside the frame. v7: the bottom clamp stops
+  // 100px short of the frame's edge, so a tag never slides under the
+  // bottom HUD panels (the log and the hull/fuel panel) and hides there —
+  // a label under a nearly-opaque panel was unreadable in the live game
+  // as well as in screenshots.
   const cx = clamp(x, view.x0 + w / 2 + 8, view.x0 + view.w - w / 2 - 8);
-  const cy = clamp(y, view.y0 + 17, view.y0 + view.h - 8);
+  const cy = clamp(y, view.y0 + 17, view.y0 + view.h - 100);
   ctx.fillStyle = 'rgba(2, 4, 10, 0.65)';
   ctx.fillRect(cx - w / 2 - 4, cy - 13, w + 8, 17);
   ctx.fillStyle = color || '#c8d6f0';
@@ -547,6 +550,35 @@ function drawParticles(ctx, world) {
 }
 
 /**
+ * v7: the scan prompt. When a find is in scan range and the pilot is not
+ * already scanning it, a pulsing gold "HOLD E TO SCAN" label hangs over the
+ * target — the one thing a first-time player could not know. The scan beam
+ * only appears while scanning; before that, a pilot near a planet had no
+ * sign that E does anything. This is the prompt that teaches it.
+ */
+function drawScanPrompt(ctx, world, view) {
+  if (world.screen !== 'play' || world.launch > 0 || world.scan.site) return;
+  const target = scannableInRange(world);
+  if (!target || !inView(view, target.x, target.y, 80)) return;
+  // The pulse stays bright enough to read in a still frame: a screenshot
+  // can catch it at any point in the cycle, and a prompt caught at its
+  // dimmest still has to teach.
+  const a = 0.8 + 0.2 * Math.sin(world.time * 5);
+  ctx.save();
+  ctx.globalAlpha = a;
+  ctx.font = 'bold 15px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  const text = 'HOLD E TO SCAN';
+  const w = ctx.measureText(text).width;
+  const y = target.y - (target.size || 30) - 30;
+  ctx.fillStyle = 'rgba(2, 4, 10, 0.75)';
+  ctx.fillRect(target.x - w / 2 - 10, y - 18, w + 20, 24);
+  ctx.fillStyle = '#ffd27a';
+  ctx.fillText(text, target.x, y);
+  ctx.restore();
+}
+
+/**
  * The compass target, marked in the world itself: a slow-spinning dashed
  * gold ring around whatever the compass is pointing at, so a pilot can find
  * it by looking instead of guessing which dot on the minimap it is. The
@@ -602,6 +634,7 @@ export function render(ctx, world, zoom) {
   drawParticles(ctx, world);
   drawShip(ctx, world);
   drawScan(ctx, world);
+  drawScanPrompt(ctx, world, view);
   ctx.restore();
   // The nova wash: as the clock dies, the whole frame warms and reddens.
   const dying = 1 - world.nova.t / 300;

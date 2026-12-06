@@ -1,4 +1,4 @@
-// Starlight Cartographer VI — the dangers that make a route a decision.
+// Starlight Cartographer VII — the dangers that make a route a decision.
 // The Maw's gravity, the sun's flare cycle, the lifepod beacon — and the
 // Dying Sun itself, the clock the whole expedition runs against. Each hazard
 // lives here, apart from the ship's flight rules, so each one can be read
@@ -9,6 +9,10 @@ import { clamp, distance, range } from './random.js';
 export const FLARE_CALM = 'calm';
 export const FLARE_WARN = 'warn';
 export const FLARE_ERUPT = 'erupt';
+// The flare's danger radius grows as the eruption approaches: the warn
+// phase is already wider than calm, so a pilot who heeds the warning has
+// room to clear out before the burn triples.
+export const FLARE_WARN_RADIUS = 330;
 
 /** Fresh hazard state for a new expedition. */
 export function createHazards(rng) {
