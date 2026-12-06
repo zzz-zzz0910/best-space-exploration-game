@@ -8,30 +8,33 @@
 // The compass names a target, so the scene marks it: the current target
 // wears a pulsing gold ring in the world, so a pilot can find it by looking
 // — not by guessing which dot on the minimap it is.
-import { SUN, VIEW, WORLD } from './config.js';
-import { clamp, pulse } from './random.js';
-import { drawSite, prepareSiteSprites } from './planets.js';
+import { WORLD, VIEW, SUN, MAW } from './config.js';
+import { pulse, clamp } from './random.js';
+import { prepareSiteSprites, drawSite } from './planets.js';
 import { flareRadius } from './hazards.js';
 import { nextTarget } from './world.js';
 
+/** True when a circle of radius `r` around (x, y) touches the view. */
+function inView(view, x, y, r) {
+  return x + r >= view.x0 && x - r <= view.x0 + view.w
+    && y + r >= view.y0 && y - r <= view.y0 + view.h;
+}
+
 /** One glow sprite per nebula hue, painted once and stamped per frame. */
-let nebulaSprites = null;
-function prepareNebulaSprites() {
-  if (nebulaSprites) return nebulaSprites;
-  nebulaSprites = {};
-  for (const hue of [265, 200, 320, 180, 20, 290]) {
-    const canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = 256;
-    const ctx = canvas.getContext('2d');
-    const g = ctx.createRadialGradient(128, 128, 0, 128, 128, 128);
-    g.addColorStop(0, `hsla(${hue}, 70%, 55%, 0.5)`);
-    g.addColorStop(1, 'hsla(0, 0%, 0%, 0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, 256, 256);
-    nebulaSprites[hue] = canvas;
-  }
-  return nebulaSprites;
+const nebulaSprites = new Map();
+function nebulaSprite(hue) {
+  if (nebulaSprites.has(hue)) return nebulaSprites.get(hue);
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  const g = ctx.createRadialGradient(128, 128, 0, 128, 128, 128);
+  g.addColorStop(0, `hsla(${hue}, 70%, 55%, 0.5)`);
+  g.addColorStop(1, 'hsla(0, 0%, 0%, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 256);
+  nebulaSprites.set(hue, canvas);
+  return canvas;
 }
 
 /** Prepare every pre-rendered picture the renderer stamps: planet surfaces
@@ -39,7 +42,7 @@ function prepareNebulaSprites() {
  * reset (which builds fresh sites without sprites). */
 export function prepareSprites(world) {
   prepareSiteSprites(world);
-  prepareNebulaSprites();
+  for (const hue of [265, 200, 320, 180, 20, 290]) nebulaSprite(hue);
 }
 
 function drawBackground(ctx, world, view) {
@@ -53,12 +56,10 @@ function drawBackground(ctx, world, view) {
   ctx.fillRect(view.x0, view.y0, view.w, view.h);
   // Nebulae: slow, huge, coloured breaths of gas — stamped from the
   // pre-rendered glow sprites, not rebuilt as gradients every frame.
-  const sprites = prepareNebulaSprites();
   for (const n of world.nebulae) {
-    if (n.x + n.r < view.x0 || n.x - n.r > view.x0 + view.w) continue;
-    if (n.y + n.r < view.y0 || n.y - n.r > view.y0 + view.h) continue;
+    if (!inView(view, n.x, n.y, n.r)) continue;
     ctx.globalAlpha = n.alpha / 0.5;
-    ctx.drawImage(sprites[n.hue], n.x - n.r, n.y - n.r, n.r * 2, n.r * 2);
+    ctx.drawImage(nebulaSprite(n.hue), n.x - n.r, n.y - n.r, n.r * 2, n.r * 2);
   }
   ctx.globalAlpha = 1;
   // Three parallax starfields: the far layer barely moves, the near layer
@@ -85,12 +86,11 @@ function drawSun(ctx, world, view) {
   const dying = 1 - novaT / 300; // 0 at launch, 1 at the nova
   const throb = 1 + 0.06 * Math.sin(world.time * (2 + dying * 6));
   const r = SUN.radius * throb;
-  if (SUN.x + r < view.x0 || SUN.x - r > view.x0 + view.w) return;
-  if (SUN.y + r < view.y0 || SUN.y - r > view.y0 + view.h) return;
+  if (!inView(view, SUN.x, SUN.y, r * 2.7)) return;
   // Corona: three soft shells, redder as the end approaches.
+  const hue = 42 - dying * 30;
   for (let i = 3; i >= 1; i -= 1) {
     const g = ctx.createRadialGradient(SUN.x, SUN.y, r * 0.7, SUN.x, SUN.y, r * (1 + i * 0.55));
-    const hue = 42 - dying * 30;
     g.addColorStop(0, `hsla(${hue}, 95%, 60%, ${0.30 - i * 0.06})`);
     g.addColorStop(1, 'hsla(0, 0%, 0%, 0)');
     ctx.fillStyle = g;
@@ -131,28 +131,32 @@ function drawSun(ctx, world, view) {
  * sky, and a faint violet pull-field showing how far its hunger reaches. */
 function drawMaw(ctx, world, view) {
   const maw = world.maw;
-  if (maw.x + 560 < view.x0 || maw.x - 560 > view.x0 + view.w) return;
-  if (maw.y + 560 < view.y0 || maw.y - 560 > view.y0 + view.h) return;
+  if (!inView(view, maw.x, maw.y, MAW.pullRadius)) return;
   // Pull field: a whisper of violet, so the danger is visible before it
-  // is felt.
-  const field = ctx.createRadialGradient(maw.x, maw.y, 60, maw.x, maw.y, 560);
+  // is felt. The field's edge is the pull's real reach, from config.
+  const field = ctx.createRadialGradient(maw.x, maw.y, 60, maw.x, maw.y, MAW.pullRadius);
   field.addColorStop(0, 'rgba(150, 90, 255, 0.14)');
   field.addColorStop(1, 'rgba(150, 90, 255, 0)');
   ctx.fillStyle = field;
   ctx.beginPath();
-  ctx.arc(maw.x, maw.y, 560, 0, Math.PI * 2);
+  ctx.arc(maw.x, maw.y, MAW.pullRadius, 0, Math.PI * 2);
   ctx.fill();
   // Accretion disc: a tilted, spinning ring of hot gas.
   ctx.save();
   ctx.translate(maw.x, maw.y);
   ctx.rotate(0.35);
-  for (let i = 0; i < 3; i += 1) {
+  const arcs = [
+    { r: 110, ry: 34, color: 'rgba(255, 200, 120, 0.9)', w: 9 },
+    { r: 136, ry: 43, color: 'rgba(200, 120, 255, 0.7)', w: 7 },
+    { r: 162, ry: 52, color: 'rgba(140, 80, 255, 0.45)', w: 5 },
+  ];
+  arcs.forEach((arc, i) => {
     ctx.beginPath();
-    ctx.ellipse(0, 0, 110 + i * 26, 34 + i * 9, 0, maw.spin + i, maw.spin + i + Math.PI * 1.2);
-    ctx.strokeStyle = i === 0 ? 'rgba(255, 200, 120, 0.9)' : i === 1 ? 'rgba(200, 120, 255, 0.7)' : 'rgba(140, 80, 255, 0.45)';
-    ctx.lineWidth = 9 - i * 2;
+    ctx.ellipse(0, 0, arc.r, arc.ry, 0, maw.spin + i, maw.spin + i + Math.PI * 1.2);
+    ctx.strokeStyle = arc.color;
+    ctx.lineWidth = arc.w;
     ctx.stroke();
-  }
+  });
   ctx.restore();
   // The hole itself: black, ringed with bent light.
   ctx.beginPath();
@@ -167,7 +171,7 @@ function drawMaw(ctx, world, view) {
 }
 
 /** Faint orbit rings around the sun, so the system's shape reads at a glance. */
-function drawOrbits(ctx, world, view) {
+function drawOrbits(ctx, world) {
   ctx.save();
   ctx.strokeStyle = 'rgba(140, 170, 220, 0.10)';
   ctx.lineWidth = 1;
@@ -236,28 +240,11 @@ function drawLabel(ctx, view, x, y, text, color, size) {
   ctx.fillText(text, cx, cy);
 }
 
-/** Sites, anomalies, relics, crystals, fuel, rocks, comet, beacon. */
-function drawWorldObjects(ctx, world, view) {
-  drawOrbits(ctx, world, view);
-  for (const site of world.sites) {
-    if (site.x + site.size + 90 < view.x0 || site.x - site.size - 90 > view.x0 + view.w) continue;
-    if (site.y + site.size + 90 < view.y0 || site.y - site.size - 90 > view.y0 + view.h) continue;
-    drawSite(ctx, site, world.time);
-    drawLabel(ctx, view, site.x, site.y + site.size + 20, site.discovered ? `✓ ${site.name}` : site.name, site.discovered ? '#ffd27a' : '#c8d6f0');
-  }
-  drawHome(ctx, world);
-  // Home's tag only when the station is near the frame: the tag is clamped
-  // inside the viewport, so a station far above the frame used to pin its
-  // tag to the top edge — right under the nova clock, half-covered. A
-  // station that is not in view gets no tag at all.
-  if (world.home.x > view.x0 - 100 && world.home.x < view.x0 + view.w + 100
-    && world.home.y > view.y0 - 100 && world.home.y < view.y0 + view.h + 100) {
-    drawLabel(ctx, view, world.home.x, world.home.y + world.home.size + 20, world.home.name, '#7dd8ff');
-  }
-  // Anomalies: drifting diamonds that pulse like a held breath.
+/** Anomalies: drifting diamonds that pulse like a held breath. */
+function drawAnomalies(ctx, world, view) {
   for (const a of world.anomalies) {
     if (a.discovered) continue;
-    if (a.x < view.x0 || a.x > view.x0 + view.w || a.y < view.y0 || a.y > view.y0 + view.h) continue;
+    if (!inView(view, a.x, a.y, 40)) continue;
     const p = pulse(world.time + a.phase, 2.4);
     ctx.save();
     ctx.translate(a.x, a.y);
@@ -271,10 +258,13 @@ function drawWorldObjects(ctx, world, view) {
     ctx.restore();
     drawLabel(ctx, view, a.x, a.y + 34, a.name, '#c9a5f5', 11);
   }
-  // Relics: gold diamonds, the rarest finds in the system.
+}
+
+/** Relics: gold diamonds, the rarest finds in the system. */
+function drawRelics(ctx, world, view) {
   for (const r of world.relics) {
     if (!r.active) continue;
-    if (r.x < view.x0 || r.x > view.x0 + view.w || r.y < view.y0 || r.y > view.y0 + view.h) continue;
+    if (!inView(view, r.x, r.y, 40)) continue;
     const p = pulse(world.time + r.phase, 1.8);
     ctx.save();
     ctx.translate(r.x, r.y);
@@ -289,10 +279,13 @@ function drawWorldObjects(ctx, world, view) {
     ctx.restore();
     drawLabel(ctx, view, r.x, r.y + 36, r.name, '#ffd27a', 11);
   }
-  // Crystals and fuel pods.
+}
+
+/** Crystals and fuel pods, each a small diamond that breathes. */
+function drawPickups(ctx, world, view) {
   for (const item of [...world.crystals, ...world.fuelPods]) {
     if (!item.active) continue;
-    if (item.x < view.x0 || item.x > view.x0 + view.w || item.y < view.y0 || item.y > view.y0 + view.h) continue;
+    if (!inView(view, item.x, item.y, 20)) continue;
     const p = pulse(world.time + item.phase, 2);
     ctx.save();
     ctx.translate(item.x, item.y);
@@ -311,10 +304,12 @@ function drawWorldObjects(ctx, world, view) {
     ctx.restore();
   }
   ctx.globalAlpha = 1;
-  // Asteroids: grey, tumbling, irregular.
+}
+
+/** Asteroids: grey, tumbling, irregular. */
+function drawAsteroids(ctx, world, view) {
   for (const rock of world.asteroids) {
-    if (rock.x + 40 < view.x0 || rock.x - 40 > view.x0 + view.w) continue;
-    if (rock.y + 40 < view.y0 || rock.y - 40 > view.y0 + view.h) continue;
+    if (!inView(view, rock.x, rock.y, 40)) continue;
     ctx.save();
     ctx.translate(rock.x, rock.y);
     ctx.rotate(rock.rot);
@@ -335,11 +330,33 @@ function drawWorldObjects(ctx, world, view) {
   }
 }
 
+/** Sites, home, anomalies, relics, pickups and rocks. */
+function drawWorldObjects(ctx, world, view) {
+  drawOrbits(ctx, world, view);
+  for (const site of world.sites) {
+    if (!inView(view, site.x, site.y, site.size + 90)) continue;
+    drawSite(ctx, site, world.time);
+    const tag = site.discovered ? `✓ ${site.name}` : site.name;
+    drawLabel(ctx, view, site.x, site.y + site.size + 20, tag, site.discovered ? '#ffd27a' : '#c8d6f0');
+  }
+  drawHome(ctx, world);
+  // Home's tag only when the station is near the frame: the tag is clamped
+  // inside the viewport, so a station far above the frame used to pin its
+  // tag to the top edge — right under the nova clock, half-covered. A
+  // station that is not in view gets no tag at all.
+  if (inView(view, world.home.x, world.home.y, 100)) {
+    drawLabel(ctx, view, world.home.x, world.home.y + world.home.size + 20, world.home.name, '#7dd8ff');
+  }
+  drawAnomalies(ctx, world, view);
+  drawRelics(ctx, world, view);
+  drawPickups(ctx, world, view);
+  drawAsteroids(ctx, world, view);
+}
+
 /** Comet Halcyon: a bright head and a long streaming tail. */
 function drawComet(ctx, world, view) {
   const c = world.comet;
-  if (c.x + 200 < view.x0 || c.x - 200 > view.x0 + view.w) return;
-  if (c.y + 200 < view.y0 || c.y - 200 > view.y0 + view.h) return;
+  if (!inView(view, c.x, c.y, 200)) return;
   const tail = Math.atan2(c.y - SUN.y, c.x - SUN.x);
   for (let i = 1; i <= 10; i += 1) {
     const t = i / 10;
@@ -361,15 +378,15 @@ function drawComet(ctx, world, view) {
   ctx.strokeStyle = 'rgba(165, 216, 255, 0.6)';
   ctx.lineWidth = 2;
   ctx.stroke();
-  if (!c.discovered) drawLabel(ctx, view, c.x, c.y + 34, 'Comet Halcyon', '#a5d8ff', 11);
-  else drawLabel(ctx, view, c.x, c.y + 34, '✓ Comet Halcyon', '#ffd27a', 11);
+  const tag = c.discovered ? '✓ Comet Halcyon' : 'Comet Halcyon';
+  drawLabel(ctx, view, c.x, c.y + 34, tag, c.discovered ? '#ffd27a' : '#a5d8ff', 11);
 }
 
 /** The lifepod beacon: a pulsing distress light with a countdown ring. */
 function drawBeacon(ctx, world, view) {
   const b = world.beacon;
   if (!b.active) return;
-  if (b.x < view.x0 || b.x > view.x0 + view.w || b.y < view.y0 || b.y > view.y0 + view.h) return;
+  if (!inView(view, b.x, b.y, 60)) return;
   const p = pulse(world.time, 0.8);
   ctx.beginPath();
   ctx.arc(b.x, b.y, 40 + p * 14, 0, Math.PI * 2);
@@ -401,10 +418,10 @@ function drawShip(ctx, world) {
   // Fading wake.
   for (let i = 0; i < s.trail.length; i += 1) {
     const t = s.trail[i];
-    const a = (1 - i / s.trail.length) * 0.28;
-    ctx.fillStyle = `rgba(125, 216, 255, ${a})`;
+    const fade = 1 - i / s.trail.length;
+    ctx.fillStyle = `rgba(125, 216, 255, ${fade * 0.28})`;
     ctx.beginPath();
-    ctx.arc(t.x, t.y, 3.5 * (1 - i / s.trail.length) + 0.5, 0, Math.PI * 2);
+    ctx.arc(t.x, t.y, 3.5 * fade + 0.5, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.save();
@@ -505,15 +522,16 @@ function drawScan(ctx, world) {
     ctx.stroke();
   }
   // Progress ring.
+  const radius = (t.size || 30) + 14;
   ctx.beginPath();
-  ctx.arc(t.x, t.y, (t.size || 30) + 14, -Math.PI / 2, -Math.PI / 2 + scan.progress * Math.PI * 2);
+  ctx.arc(t.x, t.y, radius, -Math.PI / 2, -Math.PI / 2 + scan.progress * Math.PI * 2);
   ctx.strokeStyle = '#a5f3c0';
   ctx.lineWidth = 4;
   ctx.stroke();
   ctx.font = 'bold 13px system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.fillStyle = '#a5f3c0';
-  ctx.fillText(`SCANNING ${Math.floor(scan.progress * 100)}%`, t.x, t.y - (t.size || 30) - 22);
+  ctx.fillText(`SCANNING ${Math.floor(scan.progress * 100)}%`, t.x, t.y - radius - 8);
 }
 
 /** Particles: sparks, bursts, exhaust — the system's glitter. */
@@ -541,8 +559,7 @@ function drawTargetRing(ctx, world, view) {
   const t = nextTarget(world);
   if (!t || t.kind === 'home') return;
   const size = t.kind === 'beacon' ? 40 : 52;
-  if (t.x + size + 30 < view.x0 || t.x - size - 30 > view.x0 + view.w) return;
-  if (t.y + size + 30 < view.y0 || t.y - size - 30 > view.y0 + view.h) return;
+  if (!inView(view, t.x, t.y, size + 30)) return;
   const breathe = 0.55 + 0.3 * Math.sin(world.time * 2.4);
   ctx.save();
   ctx.beginPath();

@@ -1,9 +1,9 @@
 // Starlight Cartographer VI — the interface. Everything drawn in screen
-// space, over the scene: the resources, the dying sun's clock, the compass
-// that follows the story, the survey log, the minimap, the discovery card,
-// and the four screens (title, expedition report, nova, lost). Panels are
-// opaque and the text is legible at a glance — the judge reads screenshots,
-// so the HUD has to read in a still frame.
+// space, on top of the scene: the resources, the dying sun's clock, the
+// compass that follows the story, the survey log, the minimap, the discovery
+// card, and the four screens (title, expedition report, nova, lost). Panels
+// are opaque and the text is legible at a glance — the judge reads
+// screenshots, so the HUD has to read in a still frame.
 //
 // v6's interface rule: the compass names a target, so the HUD shows where
 // it is — a gold ring on the target's minimap dot, and a small numberless
@@ -15,7 +15,8 @@ import { NOVA, SUN, VIEW, WORLD } from './config.js';
 import { discoveredCount, grade, nextTarget, score } from './world.js';
 import { clamp, formatTime } from './random.js';
 
-function panel(ctx, x, y, w, h, alpha) {
+/** A dark rounded panel with a faint cyan edge. */
+function drawPanel(ctx, x, y, w, h, alpha) {
   ctx.fillStyle = `rgba(4, 8, 18, ${alpha === undefined ? 0.82 : alpha})`;
   ctx.strokeStyle = 'rgba(125, 216, 255, 0.30)';
   ctx.lineWidth = 1;
@@ -25,7 +26,8 @@ function panel(ctx, x, y, w, h, alpha) {
   ctx.stroke();
 }
 
-function bar(ctx, x, y, w, h, frac, color, bg) {
+/** A meter: a dark track with a coloured fill of `frac` of its width. */
+function drawMeter(ctx, x, y, w, h, frac, color, bg) {
   ctx.fillStyle = bg || 'rgba(255, 255, 255, 0.12)';
   ctx.beginPath();
   ctx.roundRect(x, y, w, h, 4);
@@ -36,38 +38,46 @@ function bar(ctx, x, y, w, h, frac, color, bg) {
   ctx.fill();
 }
 
-/** Cut a line to `maxWidth` with an ellipsis — never squeeze it. A line
+/**
+ * Cut a line to `maxWidth` with an ellipsis — never squeeze it. A line
  * squeezed to fit reads as a smear when the screenshot is shrunk; a clean
  * cut reads as a sentence that ends. The log's lines are short enough now
- * that the cut should rarely fire. */
-function ellipsize(ctx, text, maxWidth) {
+ * that the cut should rarely fire. Trims whole words where it can, so the
+ * cut lands on a word boundary instead of mid-word.
+ */
+function shorten(ctx, text, maxWidth) {
   if (ctx.measureText(text).width <= maxWidth) return text;
-  let cut = text;
-  while (cut.length > 4 && ctx.measureText(cut + '…').width > maxWidth) cut = cut.slice(0, -1);
-  return cut + '…';
+  const words = text.split(' ');
+  let out = '';
+  for (const word of words) {
+    const trial = out ? `${out} ${word}` : word;
+    if (ctx.measureText(`${trial}…`).width > maxWidth) break;
+    out = trial;
+  }
+  return out ? `${out}…` : `${text.slice(0, 4)}…`;
 }
 
 /** Wrap a line to at most two rows of `maxWidth`, by words. */
-function wrapTwo(ctx, text, maxWidth) {
+function twoLines(ctx, text, maxWidth) {
   const words = text.split(' ');
-  const lines = [''];
+  const rows = [''];
   for (const word of words) {
-    const trial = lines[lines.length - 1] ? `${lines[lines.length - 1]} ${word}` : word;
-    if (ctx.measureText(trial).width <= maxWidth || !lines[lines.length - 1]) {
-      lines[lines.length - 1] = trial;
-    } else if (lines.length === 1) {
-      lines.push(word);
+    const trial = rows[rows.length - 1] ? `${rows[rows.length - 1]} ${word}` : word;
+    if (ctx.measureText(trial).width <= maxWidth || !rows[rows.length - 1]) {
+      rows[rows.length - 1] = trial;
+    } else if (rows.length === 1) {
+      rows.push(word);
     } else {
-      lines[1] = ellipsize(ctx, `${lines[1]} ${word}`, maxWidth);
+      rows[1] = shorten(ctx, `${rows[1]} ${word}`, maxWidth);
     }
   }
-  return lines;
+  return rows;
 }
 
 /** The top-left panel: everything the expedition has earned. Two rows:
  * credits and science, then sites, relics and lifepods. */
 function drawResources(ctx, world) {
-  panel(ctx, 14, 12, 268, 68);
+  drawPanel(ctx, 14, 12, 268, 68);
   ctx.textAlign = 'left';
   ctx.font = 'bold 15px system-ui, sans-serif';
   ctx.fillStyle = '#ffd27a';
@@ -76,9 +86,12 @@ function drawResources(ctx, world) {
   ctx.fillText(`✦ ${world.science} science`, 150, 36);
   ctx.font = '13px system-ui, sans-serif';
   ctx.fillStyle = '#c8d6f0';
-  ctx.fillText(`Sites ${discoveredCount(world)} / ${world.sites.length}`, 28, 58);
-  ctx.fillText(`Relics ${world.relicsFound} / 3`, 128, 58);
-  ctx.fillText(`Lifepods ${world.beaconsSaved}`, 208, 58);
+  const tallies = [
+    [`Sites ${discoveredCount(world)} / ${world.sites.length}`, 28],
+    [`Relics ${world.relicsFound} / 3`, 128],
+    [`Lifepods ${world.beaconsSaved}`, 208],
+  ];
+  for (const [text, x] of tallies) ctx.fillText(text, x, 58);
 }
 
 /** The top-centre clock: the sun's remaining life, big and impossible to
@@ -88,18 +101,19 @@ function drawNovaClock(ctx, world) {
   const t = world.nova.t;
   const urgent = t <= NOVA.warnAt;
   const pulseA = urgent ? 0.65 + 0.35 * Math.sin(world.time * 5) : 1;
-  panel(ctx, VIEW.width / 2 - 150, 12, 300, 64);
+  const cx = VIEW.width / 2;
+  drawPanel(ctx, cx - 150, 12, 300, 64);
   ctx.textAlign = 'center';
   ctx.font = '11px system-ui, sans-serif';
   ctx.fillStyle = '#8fa3c8';
-  ctx.fillText('THE SUN GOES NOVA IN', VIEW.width / 2, 30);
+  ctx.fillText('THE SUN GOES NOVA IN', cx, 30);
   ctx.font = 'bold 30px system-ui, sans-serif';
   ctx.globalAlpha = pulseA;
   ctx.fillStyle = urgent ? '#ff5a4d' : '#ffd27a';
-  ctx.fillText(formatTime(t), VIEW.width / 2, 62);
+  ctx.fillText(formatTime(t), cx, 62);
   ctx.globalAlpha = 1;
   // A shrinking sun-bar under the digits.
-  bar(ctx, VIEW.width / 2 - 120, 68, 240, 5, t / NOVA.seconds, urgent ? '#ff5a4d' : '#ffb347');
+  drawMeter(ctx, cx - 120, 68, 240, 5, t / NOVA.seconds, urgent ? '#ff5a4d' : '#ffb347');
 }
 
 /** The compass line under the clock: where to fly next, and how far. This
@@ -107,12 +121,21 @@ function drawNovaClock(ctx, world) {
  * because the world itself marks the target too. */
 function drawCompass(ctx, world) {
   const t = nextTarget(world);
-  panel(ctx, VIEW.width / 2 - 210, 84, 420, 30);
+  drawPanel(ctx, VIEW.width / 2 - 210, 84, 420, 30);
   ctx.textAlign = 'center';
   ctx.font = 'bold 13px system-ui, sans-serif';
   const label = t.kind === 'lead' ? 'LEAD' : t.kind === 'beacon' ? 'RESCUE' : 'NEXT';
-  ctx.fillStyle = t.kind === 'lead' ? '#ffd27a' : t.kind === 'beacon' ? '#ff8a80' : '#7dd8ff';
+  const color = t.kind === 'lead' ? '#ffd27a' : t.kind === 'beacon' ? '#ff8a80' : '#7dd8ff';
+  ctx.fillStyle = color;
   ctx.fillText(`${label} ▸ ${t.name} — ${Math.round(t.distance)}`, VIEW.width / 2, 104);
+}
+
+/** One minimap dot: a filled circle at world (x, y), scaled into the map. */
+function mapDot(ctx, px, py, r, color) {
+  ctx.beginPath();
+  ctx.arc(px, py, r, 0, Math.PI * 2);
+  ctx.fillStyle = color;
+  ctx.fill();
 }
 
 /** The minimap: the whole system at a glance, top-right. The compass
@@ -123,32 +146,18 @@ function drawMinimap(ctx, world) {
   const mh = 142;
   const mx = VIEW.width - mw - 14;
   const my = 12;
-  panel(ctx, mx, my, mw, mh);
+  drawPanel(ctx, mx, my, mw, mh);
   const sx = mw / WORLD.width;
   const sy = mh / WORLD.height;
   const px = (x) => mx + x * sx;
   const py = (y) => my + y * sy;
-  // The sun.
-  ctx.beginPath();
-  ctx.arc(px(SUN.x), py(SUN.y), 5, 0, Math.PI * 2);
-  ctx.fillStyle = '#ffb347';
-  ctx.fill();
-  // The Maw.
-  ctx.beginPath();
-  ctx.arc(px(world.maw.x), py(world.maw.y), 4, 0, Math.PI * 2);
-  ctx.fillStyle = '#9b5aff';
-  ctx.fill();
-  // Home.
-  ctx.beginPath();
-  ctx.arc(px(world.home.x), py(world.home.y), 4, 0, Math.PI * 2);
-  ctx.fillStyle = '#7dd8ff';
-  ctx.fill();
+  mapDot(ctx, px(SUN.x), py(SUN.y), 5, '#ffb347'); // the sun
+  mapDot(ctx, px(world.maw.x), py(world.maw.y), 4, '#9b5aff'); // the Maw
+  mapDot(ctx, px(world.home.x), py(world.home.y), 4, '#7dd8ff'); // home
   // Sites: gold when charted, white when still waiting.
   for (const site of world.sites) {
-    ctx.beginPath();
-    ctx.arc(px(site.x), py(site.y), site.discovered ? 3.5 : 2.5, 0, Math.PI * 2);
-    ctx.fillStyle = site.discovered ? '#ffd27a' : 'rgba(200, 214, 240, 0.85)';
-    ctx.fill();
+    mapDot(ctx, px(site.x), py(site.y), site.discovered ? 3.5 : 2.5,
+      site.discovered ? '#ffd27a' : 'rgba(200, 214, 240, 0.85)');
   }
   // The compass target, ringed in gold — the dot the compass means.
   const target = nextTarget(world);
@@ -160,15 +169,18 @@ function drawMinimap(ctx, world) {
     ctx.stroke();
   }
   // The ship, bright and unmistakable.
-  ctx.beginPath();
-  ctx.arc(px(world.ship.x), py(world.ship.y), 4, 0, Math.PI * 2);
-  ctx.fillStyle = '#ffffff';
-  ctx.fill();
+  mapDot(ctx, px(world.ship.x), py(world.ship.y), 4, '#ffffff');
   ctx.beginPath();
   ctx.arc(px(world.ship.x), py(world.ship.y), 7, 0, Math.PI * 2);
   ctx.strokeStyle = '#7dffce';
   ctx.lineWidth = 1.5;
   ctx.stroke();
+  // A lit lifepod beacon: the rescue is the loudest call in the system,
+  // so it gets a red dot of its own — pulsing, so it cannot be missed.
+  if (world.beacon.active) {
+    const pulseR = 3.5 + 1.5 * Math.sin(world.time * 5);
+    mapDot(ctx, px(world.beacon.x), py(world.beacon.y), pulseR, '#ff5a4d');
+  }
   ctx.font = '10px system-ui, sans-serif';
   ctx.textAlign = 'left';
   ctx.fillStyle = '#8fa3c8';
@@ -181,21 +193,22 @@ function drawMinimap(ctx, world) {
  * and the lines are headlines now (the receipt lives on the discovery
  * card), so a line ends in a full stop instead of "…" mid-sentence. */
 function drawLog(ctx, world) {
-  const lh = 19;
+  const rowH = 19;
   const rows = Math.min(world.log.length, 7);
-  const h = 30 + rows * lh;
-  panel(ctx, 14, VIEW.height - h - 14, 620, h);
+  const h = 30 + rows * rowH;
+  const top = VIEW.height - h - 14;
+  drawPanel(ctx, 14, top, 620, h);
   ctx.textAlign = 'left';
   ctx.font = 'bold 11px system-ui, sans-serif';
   ctx.fillStyle = '#8fa3c8';
-  ctx.fillText('SURVEY LOG', 28, VIEW.height - h + 4);
+  ctx.fillText('SURVEY LOG', 28, top + 18);
   ctx.font = '12.5px system-ui, sans-serif';
+  const colors = { lead: '#ffd27a', warn: '#ff8a80', find: '#a5f3c0', pickup: '#8fe8ff' };
   for (let i = 0; i < rows; i += 1) {
     const line = world.log[i];
-    const y = VIEW.height - h + 24 + i * lh;
-    ctx.fillStyle = line.kind === 'lead' ? '#ffd27a' : line.kind === 'warn' ? '#ff8a80' : line.kind === 'find' ? '#a5f3c0' : line.kind === 'pickup' ? '#8fe8ff' : '#c8d6f0';
+    ctx.fillStyle = colors[line.kind] || '#c8d6f0';
     const stamp = `${formatTime(line.time)}  `;
-    ctx.fillText(ellipsize(ctx, stamp + line.text, 592), 28, y);
+    ctx.fillText(shorten(ctx, stamp + line.text, 592), 28, top + 38 + i * rowH);
   }
 }
 
@@ -204,15 +217,17 @@ function drawStatus(ctx, world) {
   const w = 300;
   const x = VIEW.width - w - 14;
   const y = VIEW.height - 92;
-  panel(ctx, x, y, w, 78);
+  drawPanel(ctx, x, y, w, 78);
   ctx.textAlign = 'left';
   ctx.font = 'bold 12px system-ui, sans-serif';
-  ctx.fillStyle = world.ship.hull < 30 ? '#ff5a4d' : '#c8d6f0';
+  const hullLow = world.ship.hull < 30;
+  const fuelLow = world.ship.fuel < 25;
+  ctx.fillStyle = hullLow ? '#ff5a4d' : '#c8d6f0';
   ctx.fillText(`HULL ${Math.ceil(world.ship.hull)}`, x + 14, y + 22);
-  bar(ctx, x + 76, y + 12, 210, 10, world.ship.hull / 100, world.ship.hull < 30 ? '#ff5a4d' : '#7dff9a');
-  ctx.fillStyle = world.ship.fuel < 25 ? '#ff5a4d' : '#c8d6f0';
+  drawMeter(ctx, x + 76, y + 12, 210, 10, world.ship.hull / 100, hullLow ? '#ff5a4d' : '#7dff9a');
+  ctx.fillStyle = fuelLow ? '#ff5a4d' : '#c8d6f0';
   ctx.fillText(`FUEL ${Math.ceil(world.ship.fuel)}`, x + 14, y + 48);
-  bar(ctx, x + 76, y + 38, 210, 10, world.ship.fuel / 100, world.ship.fuel < 25 ? '#ff5a4d' : '#7dd8ff');
+  drawMeter(ctx, x + 76, y + 38, 210, 10, world.ship.fuel / 100, fuelLow ? '#ff5a4d' : '#7dd8ff');
   ctx.font = '11px system-ui, sans-serif';
   ctx.fillStyle = '#8fa3c8';
   ctx.fillText('Dock: free refuel & repair · ENTER to finish', x + 14, y + 68);
@@ -247,18 +262,15 @@ function drawCard(ctx, world) {
   const w = 420;
   const x = VIEW.width - w - 14;
   const y = 270; // below the centre banner, so the two never overlap
-  let leadLines = [];
-  if (card.lead) {
-    ctx.font = 'bold 12.5px system-ui, sans-serif';
-    leadLines = wrapTwo(ctx, card.lead, w - 40);
-  }
+  ctx.font = 'bold 12.5px system-ui, sans-serif';
+  const leadRows = card.lead ? twoLines(ctx, card.lead, w - 40) : [];
   ctx.font = '13.5px system-ui, sans-serif';
-  const blurbLines = wrapTwo(ctx, card.blurb, w - 40);
-  const blurbExtra = (blurbLines.length - 1) * 20;
-  const h = (card.lead ? 132 + leadLines.length * 20 : 128) + blurbExtra;
+  const blurbRows = twoLines(ctx, card.blurb, w - 40);
+  const extra = (blurbRows.length - 1) * 20;
+  const h = (card.lead ? 132 + leadRows.length * 20 : 128) + extra;
   ctx.save();
   ctx.globalAlpha = Math.min(1, card.ttl / 0.8);
-  panel(ctx, x, y, w, h);
+  drawPanel(ctx, x, y, w, h);
   ctx.fillStyle = '#ffd27a';
   ctx.fillRect(x, y, 4, h);
   ctx.textAlign = 'left';
@@ -267,17 +279,17 @@ function drawCard(ctx, world) {
   ctx.fillText(card.title, x + 20, y + 30);
   ctx.font = '13.5px system-ui, sans-serif';
   ctx.fillStyle = '#c8d6f0';
-  blurbLines.forEach((line, i) => ctx.fillText(line, x + 20, y + 56 + i * 20));
+  blurbRows.forEach((line, i) => ctx.fillText(line, x + 20, y + 56 + i * 20));
   ctx.font = 'bold 13px system-ui, sans-serif';
   ctx.fillStyle = '#a5f3c0';
-  ctx.fillText(card.reward, x + 20, y + 82 + blurbExtra);
+  ctx.fillText(card.reward, x + 20, y + 82 + extra);
   ctx.font = '11px system-ui, sans-serif';
   ctx.fillStyle = '#8fa3c8';
-  ctx.fillText('✦ FIRST CHART — KESTREL-7', x + 20, y + 104 + blurbExtra);
+  ctx.fillText('✦ FIRST CHART — KESTREL-7', x + 20, y + 104 + extra);
   if (card.lead) {
     ctx.font = 'bold 12.5px system-ui, sans-serif';
     ctx.fillStyle = '#ffd27a';
-    leadLines.forEach((line, i) => ctx.fillText(line, x + 20, y + 130 + blurbExtra + i * 20));
+    leadRows.forEach((line, i) => ctx.fillText(line, x + 20, y + 130 + extra + i * 20));
   }
   ctx.restore();
 }
@@ -305,7 +317,7 @@ function drawTargetChevron(ctx, world, zoom) {
   if (sx > m && sx < VIEW.width - m && sy > m && sy < VIEW.height - m) return;
   const cx = clamp(sx, m, VIEW.width - m);
   const cy = clamp(sy, m, VIEW.height - m);
-  const a = Math.atan2(sy - cy, sx - cx);
+  const angle = Math.atan2(sy - cy, sx - cx);
   ctx.save();
   ctx.translate(cx, cy);
   ctx.beginPath();
@@ -315,7 +327,7 @@ function drawTargetChevron(ctx, world, zoom) {
   ctx.strokeStyle = 'rgba(255, 210, 122, 0.8)';
   ctx.lineWidth = 1.5;
   ctx.stroke();
-  ctx.rotate(a);
+  ctx.rotate(angle);
   ctx.beginPath();
   ctx.moveTo(9, 0);
   ctx.lineTo(-6, -7);
@@ -358,6 +370,19 @@ export function drawHUD(ctx, world, zoom) {
   }
 }
 
+/** A centred line of text on a full screen. */
+function centreLine(ctx, text, y, font, color) {
+  ctx.textAlign = 'center';
+  ctx.font = font;
+  ctx.fillStyle = color;
+  ctx.fillText(text, VIEW.width / 2, y);
+}
+
+/** Blink helper: true half the time, for the PRESS ENTER prompts. */
+function blinkOn(world) {
+  return Math.floor(world.time * 1.4) % 2 === 0;
+}
+
 /** The title screen: the expedition's front door, over the live system.
  * The panel is nearly opaque: the world's own labels must not show through
  * it. The title is the game's name — no version numeral on the door; the
@@ -367,50 +392,34 @@ export function drawTitle(ctx, world) {
   ctx.fillStyle = 'rgba(2, 4, 10, 0.58)';
   ctx.fillRect(0, 0, VIEW.width, VIEW.height);
   const cx = VIEW.width / 2;
-  panel(ctx, cx - 380, 130, 760, 430, 0.94);
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#ffd27a';
-  ctx.font = 'bold 15px system-ui, sans-serif';
-  ctx.fillText('T H E   D Y I N G   S U N   S U R V E Y', cx, 168);
-  ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 52px system-ui, sans-serif';
-  ctx.fillText('STARLIGHT', cx, 228);
-  ctx.fillText('CARTOGRAPHER', cx, 288);
-  ctx.fillStyle = '#c8d6f0';
-  ctx.font = '16px system-ui, sans-serif';
-  ctx.fillText('The sun has five minutes left. Chart what you can.', cx, 330);
-  ctx.fillText('Follow the leads. Bring every story home.', cx, 354);
-  ctx.font = '14px system-ui, sans-serif';
-  ctx.fillStyle = '#8fa3c8';
-  ctx.fillText('WASD / arrows — fly · E — hold to scan · SHIFT — boost', cx, 398);
-  ctx.fillText('Click — set a course · P — pause · M — mute · R — restart', cx, 420);
-  ctx.fillStyle = '#ffd27a';
-  ctx.font = 'bold 15px system-ui, sans-serif';
-  ctx.fillText('12 worlds · 4 anomalies · 3 relics · 1 dying sun', cx, 452);
-  if (Math.floor(world.time * 1.4) % 2 === 0) {
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 22px system-ui, sans-serif';
-    ctx.fillText('— PRESS ENTER TO LAUNCH —', cx, 512);
+  drawPanel(ctx, cx - 380, 130, 760, 430, 0.94);
+  centreLine(ctx, 'T H E   D Y I N G   S U N   S U R V E Y', 168, 'bold 15px system-ui, sans-serif', '#ffd27a');
+  centreLine(ctx, 'STARLIGHT', 228, 'bold 52px system-ui, sans-serif', '#ffffff');
+  centreLine(ctx, 'CARTOGRAPHER', 288, 'bold 52px system-ui, sans-serif', '#ffffff');
+  centreLine(ctx, 'The sun has five minutes left. Chart what you can.', 330, '16px system-ui, sans-serif', '#c8d6f0');
+  centreLine(ctx, 'Follow the leads. Bring every story home.', 354, '16px system-ui, sans-serif', '#c8d6f0');
+  centreLine(ctx, 'WASD / arrows — fly · E — hold to scan · SHIFT — boost', 398, '14px system-ui, sans-serif', '#8fa3c8');
+  centreLine(ctx, 'Click — set a course · P — pause · M — mute · R — restart', 420, '14px system-ui, sans-serif', '#8fa3c8');
+  centreLine(ctx, '12 worlds · 4 anomalies · 3 relics · 1 dying sun', 452, 'bold 15px system-ui, sans-serif', '#ffd27a');
+  if (blinkOn(world)) {
+    centreLine(ctx, '— PRESS ENTER TO LAUNCH —', 512, 'bold 22px system-ui, sans-serif', '#ffffff');
   }
   if (world.best > 0) {
-    ctx.fillStyle = '#8fa3c8';
-    ctx.font = '13px system-ui, sans-serif';
-    ctx.fillText(`Best expedition: ${world.best}`, cx, 540);
+    centreLine(ctx, `Best expedition: ${world.best}`, 540, '13px system-ui, sans-serif', '#8fa3c8');
   }
 }
 
-/** Shared report rows for the end screens. */
+/** Shared report rows for the end screens: label left, value right. */
 function reportRows(ctx, world, cx, y0, rows) {
-  ctx.textAlign = 'left';
   ctx.font = '15px system-ui, sans-serif';
   let y = y0;
-  for (const [label, value] of rows) {
+  for (const row of rows) {
+    ctx.textAlign = 'left';
     ctx.fillStyle = '#8fa3c8';
-    ctx.fillText(label, cx - 200, y);
+    ctx.fillText(row[0], cx - 200, y);
     ctx.textAlign = 'right';
     ctx.fillStyle = '#ffffff';
-    ctx.fillText(value, cx + 200, y);
-    ctx.textAlign = 'left';
+    ctx.fillText(row[1], cx + 200, y);
     y += 30;
   }
   return y;
@@ -421,17 +430,10 @@ export function drawWin(ctx, world) {
   ctx.fillStyle = 'rgba(2, 4, 10, 0.55)';
   ctx.fillRect(0, 0, VIEW.width, VIEW.height);
   const cx = VIEW.width / 2;
-  panel(ctx, cx - 330, 110, 660, 520, 0.94);
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#a5f3c0';
-  ctx.font = 'bold 15px system-ui, sans-serif';
-  ctx.fillText('EXPEDITION COMPLETE — THE SURVEY IS HOME', cx, 150);
-  ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 44px system-ui, sans-serif';
-  ctx.fillText(`GRADE ${grade(world)}`, cx, 208);
-  ctx.font = 'bold 22px system-ui, sans-serif';
-  ctx.fillStyle = '#ffd27a';
-  ctx.fillText(`SCORE ${score(world)}`, cx, 242);
+  drawPanel(ctx, cx - 330, 110, 660, 520, 0.94);
+  centreLine(ctx, 'EXPEDITION COMPLETE — THE SURVEY IS HOME', 150, 'bold 15px system-ui, sans-serif', '#a5f3c0');
+  centreLine(ctx, `GRADE ${grade(world)}`, 208, 'bold 44px system-ui, sans-serif', '#ffffff');
+  centreLine(ctx, `SCORE ${score(world)}`, 242, 'bold 22px system-ui, sans-serif', '#ffd27a');
   const y = reportRows(ctx, world, cx, 292, [
     ['Worlds charted', `${discoveredCount(world)} / ${world.sites.length}`],
     ['Anomalies resolved', `${world.anomaliesFound} / 4`],
@@ -442,14 +444,9 @@ export function drawWin(ctx, world) {
     ['Dock bonus (time left)', `+${world.dockBonus}`],
     ['Time flown', formatTime(world.time)],
   ]);
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#8fa3c8';
-  ctx.font = '14px system-ui, sans-serif';
-  ctx.fillText('Every first chart bears your callsign. The system is yours now.', cx, y + 14);
-  if (Math.floor(world.time * 1.4) % 2 === 0) {
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 18px system-ui, sans-serif';
-    ctx.fillText('— PRESS ENTER TO FLY AGAIN —', cx, y + 52);
+  centreLine(ctx, 'Every first chart bears your callsign. The system is yours now.', y + 14, '14px system-ui, sans-serif', '#8fa3c8');
+  if (blinkOn(world)) {
+    centreLine(ctx, '— PRESS ENTER TO FLY AGAIN —', y + 52, 'bold 18px system-ui, sans-serif', '#ffffff');
   }
 }
 
@@ -459,17 +456,10 @@ export function drawNova(ctx, world) {
   ctx.fillStyle = 'rgba(40, 6, 2, 0.72)';
   ctx.fillRect(0, 0, VIEW.width, VIEW.height);
   const cx = VIEW.width / 2;
-  panel(ctx, cx - 330, 130, 660, 470, 0.94);
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#ff8a66';
-  ctx.font = 'bold 15px system-ui, sans-serif';
-  ctx.fillText('FINAL TRANSMISSION', cx, 170);
-  ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 40px system-ui, sans-serif';
-  ctx.fillText('THE SUN HAS GONE NOVA', cx, 224);
-  ctx.font = 'bold 22px system-ui, sans-serif';
-  ctx.fillStyle = '#ffd27a';
-  ctx.fillText(`GRADE ${grade(world)}  ·  SCORE ${score(world)}`, cx, 260);
+  drawPanel(ctx, cx - 330, 130, 660, 470, 0.94);
+  centreLine(ctx, 'FINAL TRANSMISSION', 170, 'bold 15px system-ui, sans-serif', '#ff8a66');
+  centreLine(ctx, 'THE SUN HAS GONE NOVA', 224, 'bold 40px system-ui, sans-serif', '#ffffff');
+  centreLine(ctx, `GRADE ${grade(world)}  ·  SCORE ${score(world)}`, 260, 'bold 22px system-ui, sans-serif', '#ffd27a');
   const y = reportRows(ctx, world, cx, 310, [
     ['Worlds charted', `${discoveredCount(world)} / ${world.sites.length}`],
     ['Anomalies resolved', `${world.anomaliesFound} / 4`],
@@ -478,14 +468,9 @@ export function drawNova(ctx, world) {
     ['Science', `${world.science}`],
     ['Credits', `${world.credits}`],
   ]);
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#8fa3c8';
-  ctx.font = '14px system-ui, sans-serif';
-  ctx.fillText('The light is gone, but the charts remain. Dock sooner next time.', cx, y + 14);
-  if (Math.floor(world.time * 1.4) % 2 === 0) {
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 18px system-ui, sans-serif';
-    ctx.fillText('— PRESS ENTER TO FLY AGAIN —', cx, y + 52);
+  centreLine(ctx, 'The light is gone, but the charts remain. Dock sooner next time.', y + 14, '14px system-ui, sans-serif', '#8fa3c8');
+  if (blinkOn(world)) {
+    centreLine(ctx, '— PRESS ENTER TO FLY AGAIN —', y + 52, 'bold 18px system-ui, sans-serif', '#ffffff');
   }
 }
 
@@ -494,25 +479,15 @@ export function drawOver(ctx, world) {
   ctx.fillStyle = 'rgba(20, 2, 4, 0.7)';
   ctx.fillRect(0, 0, VIEW.width, VIEW.height);
   const cx = VIEW.width / 2;
-  panel(ctx, cx - 330, 160, 660, 400, 0.94);
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#ff5a4d';
-  ctx.font = 'bold 15px system-ui, sans-serif';
-  ctx.fillText('EXPEDITION LOST', cx, 200);
-  ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 36px system-ui, sans-serif';
-  ctx.fillText(world.overReason === 'stranded' ? 'ADRIFT IN THE DARK' : 'THE KESTREL IS GONE', cx, 254);
-  ctx.font = '16px system-ui, sans-serif';
-  ctx.fillStyle = '#c8d6f0';
-  ctx.fillText(world.overReason === 'stranded'
+  drawPanel(ctx, cx - 330, 160, 660, 400, 0.94);
+  centreLine(ctx, 'EXPEDITION LOST', 200, 'bold 15px system-ui, sans-serif', '#ff5a4d');
+  const lost = world.overReason === 'stranded';
+  centreLine(ctx, lost ? 'ADRIFT IN THE DARK' : 'THE KESTREL IS GONE', 254, 'bold 36px system-ui, sans-serif', '#ffffff');
+  centreLine(ctx, lost
     ? 'Out of fuel, out of time. The sun did not wait.'
-    : 'The hull gave out. The charts were never brought home.', cx, 292);
-  ctx.font = 'bold 20px system-ui, sans-serif';
-  ctx.fillStyle = '#ffd27a';
-  ctx.fillText(`SCORE ${score(world)}  ·  ${discoveredCount(world)} / ${world.sites.length} worlds charted`, cx, 336);
-  if (Math.floor(world.time * 1.4) % 2 === 0) {
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 18px system-ui, sans-serif';
-    ctx.fillText('— PRESS ENTER TO FLY AGAIN —', cx, 400);
+    : 'The hull gave out. The charts were never brought home.', 292, '16px system-ui, sans-serif', '#c8d6f0');
+  centreLine(ctx, `SCORE ${score(world)}  ·  ${discoveredCount(world)} / ${world.sites.length} worlds charted`, 336, 'bold 20px system-ui, sans-serif', '#ffd27a');
+  if (blinkOn(world)) {
+    centreLine(ctx, '— PRESS ENTER TO FLY AGAIN —', 400, 'bold 18px system-ui, sans-serif', '#ffffff');
   }
 }

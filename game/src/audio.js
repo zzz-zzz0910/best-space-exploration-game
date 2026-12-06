@@ -1,26 +1,33 @@
-// Starlight Cartographer VI — sound, synthesized, no files. A slow ambient
-// pad under the whole expedition, short cues for the things that matter, and
-// a signal chime that does the guiding: the nearer your target, the faster
-// and higher the ping — the way a signal scope leads a surveyor home.
-// Everything is guarded: with no audio device the module stays silent and
-// the game never notices.
+// Starlight Cartographer VI — sound, synthesized live, no audio files.
+// A slow ambient pad sits under the whole expedition; short cues mark the
+// things that matter; a signal chime does the guiding, pinging faster and
+// higher as the ship closes on its target — the way a survey scope leads a
+// pilot home by ear. Every call is guarded, so on a machine with no audio
+// device the module stays silent and the game never notices.
 export function createAudio() {
   return {
-    ctx: null, muted: false, ok: false,
-    pad: null, padFilter: null, padGain: null,
-    hum: null, humGain: null,
-    signalNext: 0, signalInterval: 1.6, signalPitch: 660,
+    ctx: null,
+    muted: false,
+    ok: false,
+    padNodes: null,
+    filter: null,
+    padLevel: null,
+    engineOsc: null,
+    engineLevel: null,
+    nextPing: 0,
+    pingGap: 1.6,
+    pingFreq: 660,
   };
 }
 
-function ensureCtx(audio) {
+function openContext(audio) {
   if (audio.ctx) return audio.ctx;
   try {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return null;
     audio.ctx = new AC();
     audio.ok = true;
-  } catch (e) {
+  } catch (err) {
     audio.ok = false;
     return null;
   }
@@ -28,145 +35,182 @@ function ensureCtx(audio) {
 }
 
 export function unlockAudio(audio) {
-  const ctx = ensureCtx(audio);
+  const ctx = openContext(audio);
   if (!ctx) return;
   if (ctx.state === 'suspended') ctx.resume().catch(() => {});
-  startPad(audio);
+  beginPad(audio);
 }
 
-function startPad(audio) {
+// The pad: three detuned sines through a lowpass filter, breathing slowly
+// as an LFO rides the filter's cutoff up and down like weather.
+function beginPad(audio) {
   const ctx = audio.ctx;
-  if (!ctx || audio.pad) return;
+  if (!ctx || audio.padNodes) return;
   try {
-    audio.padFilter = ctx.createBiquadFilter();
-    audio.padFilter.type = 'lowpass';
-    audio.padFilter.frequency.value = 420;
-    audio.padGain = ctx.createGain();
-    audio.padGain.gain.value = 0.035;
-    audio.padFilter.connect(audio.padGain);
-    audio.padGain.connect(ctx.destination);
-    audio.pad = [];
-    for (const freq of [110, 164.8, 220.5]) {
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 420;
+    const level = ctx.createGain();
+    level.gain.value = 0.035;
+    filter.connect(level);
+    level.connect(ctx.destination);
+    audio.filter = filter;
+    audio.padLevel = level;
+    const voices = [
+      { freq: 110, detune: -3 },
+      { freq: 164.8, detune: 2 },
+      { freq: 220.5, detune: -1 },
+    ];
+    audio.padNodes = voices.map((voice) => {
       const osc = ctx.createOscillator();
       osc.type = 'sine';
-      osc.frequency.value = freq;
-      osc.detune.value = (Math.random() - 0.5) * 8;
-      osc.connect(audio.padFilter);
+      osc.frequency.value = voice.freq;
+      osc.detune.value = voice.detune + (Math.random() - 0.5) * 4;
+      osc.connect(filter);
       osc.start();
-      audio.pad.push(osc);
-    }
-    // The filter breathes: the pad swells and thins like weather.
+      return osc;
+    });
     const lfo = ctx.createOscillator();
     lfo.frequency.value = 0.05;
-    const lfoGain = ctx.createGain();
-    lfoGain.gain.value = 180;
-    lfo.connect(lfoGain);
-    lfoGain.connect(audio.padFilter.frequency);
+    const lfoDepth = ctx.createGain();
+    lfoDepth.gain.value = 180;
+    lfo.connect(lfoDepth);
+    lfoDepth.connect(filter.frequency);
     lfo.start();
-    audio.pad.push(lfo);
-  } catch (e) {
+    audio.padNodes.push(lfo);
+  } catch (err) {
     audio.ok = false;
   }
 }
 
-/** A short tone. `when` is a context-time offset in seconds. */
-function tone(audio, freq, dur, type, vol, when) {
+// One short note: quick attack, exponential fall to silence. `delay` is an
+// offset in seconds from now; `shape` is the oscillator type.
+function playNote(audio, freq, dur, shape, vol, delay) {
   if (!audio.ok || audio.muted || !audio.ctx) return;
   try {
-    const t0 = audio.ctx.currentTime + (when || 0);
+    const start = audio.ctx.currentTime + (delay || 0);
     const osc = audio.ctx.createOscillator();
-    osc.type = type || 'sine';
+    osc.type = shape || 'sine';
     osc.frequency.value = freq;
     const gain = audio.ctx.createGain();
-    gain.gain.setValueAtTime(0, t0);
-    gain.gain.linearRampToValueAtTime(vol || 0.12, t0 + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    gain.gain.setValueAtTime(0, start);
+    gain.gain.linearRampToValueAtTime(vol || 0.12, start + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
     osc.connect(gain);
     gain.connect(audio.ctx.destination);
-    osc.start(t0);
-    osc.stop(t0 + dur + 0.05);
-  } catch (e) { /* silent is fine */ }
+    osc.start(start);
+    osc.stop(start + dur + 0.05);
+  } catch (err) { /* silence is always acceptable */ }
+}
+
+// A little melody: a list of [frequency, duration, shape, volume, delay].
+function playPhrase(audio, notes) {
+  for (const note of notes) playNote(audio, note[0], note[1], note[2], note[3], note[4]);
 }
 
 /**
- * Tell the signal chime how far the target is (world units). The ping's
- * interval shrinks and its pitch rises as the ship closes in, so a pilot can
- * fly by ear toward the next find. Call every frame; pass Infinity to hush it.
+ * Tell the signal chime how far the target is, in world units. The ping's
+ * gap shrinks and its pitch climbs as the ship closes in, so a pilot can
+ * fly toward the next find by ear. Call every frame; pass Infinity to hush
+ * it. The gap runs 2.25s far away down to 0.35s on top of the target, and
+ * the pitch runs 560Hz far away up to 880Hz close in.
  */
 export function setSignal(audio, distance) {
   if (!audio.ok || audio.muted || !audio.ctx) return;
   const d = Number.isFinite(distance) ? distance : 4000;
-  audio.signalInterval = 0.35 + Math.min(1, d / 3000) * 1.9;
-  audio.signalPitch = 880 - Math.min(1, d / 3000) * 320;
+  const nearness = 1 - Math.min(1, d / 3000);
+  audio.pingGap = 2.25 - nearness * 1.9;
+  audio.pingFreq = 560 + nearness * 320;
   const now = performance.now();
-  if (now >= audio.signalNext) {
-    tone(audio, audio.signalPitch, 0.28, 'sine', 0.05);
-    audio.signalNext = now + audio.signalInterval * 1000;
+  if (now >= audio.nextPing) {
+    playNote(audio, audio.pingFreq, 0.28, 'sine', 0.05, 0);
+    audio.nextPing = now + audio.pingGap * 1000;
   }
 }
 
 /** Three rising notes: a discovery landing. */
 export function playDiscovery(audio) {
-  tone(audio, 523.25, 0.5, 'sine', 0.11);
-  tone(audio, 659.25, 0.5, 'sine', 0.11, 0.09);
-  tone(audio, 783.99, 0.7, 'sine', 0.12, 0.18);
+  playPhrase(audio, [
+    [523.25, 0.5, 'sine', 0.11, 0],
+    [659.25, 0.5, 'sine', 0.11, 0.09],
+    [783.99, 0.7, 'sine', 0.12, 0.18],
+  ]);
 }
 
 /** A soft two-note chime: something small collected. */
 export function playPickup(audio) {
-  tone(audio, 880, 0.25, 'triangle', 0.08);
-  tone(audio, 1174.66, 0.35, 'triangle', 0.08, 0.07);
+  playPhrase(audio, [
+    [880, 0.25, 'triangle', 0.08, 0],
+    [1174.66, 0.35, 'triangle', 0.08, 0.07],
+  ]);
 }
 
 /** A low thud: the hull took a hit. */
 export function playHit(audio) {
-  tone(audio, 110, 0.3, 'sawtooth', 0.12);
-  tone(audio, 55, 0.4, 'sawtooth', 0.1, 0.02);
+  playPhrase(audio, [
+    [110, 0.3, 'sawtooth', 0.12, 0],
+    [55, 0.4, 'sawtooth', 0.1, 0.02],
+  ]);
 }
 
 /** A warm major chord: safely docked. */
 export function playDock(audio) {
-  tone(audio, 392, 0.6, 'sine', 0.09);
-  tone(audio, 493.88, 0.6, 'sine', 0.09, 0.08);
-  tone(audio, 587.33, 0.8, 'sine', 0.09, 0.16);
+  playPhrase(audio, [
+    [392, 0.6, 'sine', 0.09, 0],
+    [493.88, 0.6, 'sine', 0.09, 0.08],
+    [587.33, 0.8, 'sine', 0.09, 0.16],
+  ]);
 }
 
 /** Two rising alarm notes: the sun is about to erupt. */
 export function playFlare(audio) {
-  tone(audio, 440, 0.4, 'square', 0.05);
-  tone(audio, 554.37, 0.5, 'square', 0.05, 0.15);
+  playPhrase(audio, [
+    [440, 0.4, 'square', 0.05, 0],
+    [554.37, 0.5, 'square', 0.05, 0.15],
+  ]);
 }
 
 /** A long low swell: the sun has gone nova. */
 export function playNova(audio) {
-  tone(audio, 196, 2.2, 'sawtooth', 0.1);
-  tone(audio, 98, 2.6, 'sine', 0.12, 0.2);
-  tone(audio, 392, 1.8, 'sine', 0.06, 0.4);
+  playPhrase(audio, [
+    [196, 2.2, 'sawtooth', 0.1, 0],
+    [98, 2.6, 'sine', 0.12, 0.2],
+    [392, 1.8, 'sine', 0.06, 0.4],
+  ]);
 }
 
 export function setMuted(audio, muted) {
   audio.muted = muted;
-  if (audio.padGain) audio.padGain.gain.value = muted ? 0 : 0.035;
-  if (audio.humGain) audio.humGain.gain.value = 0;
+  if (audio.padLevel) audio.padLevel.gain.value = muted ? 0 : 0.035;
+  if (audio.engineLevel) audio.engineLevel.gain.value = 0;
 }
 
 /** A quiet engine hum while thrusting; silent otherwise. */
 export function setThrustHum(audio, on) {
   if (!audio.ok || !audio.ctx) return;
   try {
-    if (on && !audio.hum) {
-      audio.hum = audio.ctx.createOscillator();
-      audio.hum.type = 'sawtooth';
-      audio.hum.frequency.value = 58;
-      audio.humGain = audio.ctx.createGain();
-      audio.humGain.gain.value = 0.018;
-      audio.hum.connect(audio.humGain);
-      audio.humGain.connect(audio.ctx.destination);
-      audio.hum.start();
-    } else if (!on && audio.hum) {
-      audio.hum.stop();
-      audio.hum = null;
-      audio.humGain = null;
+    if (on && !audio.engineOsc) {
+      const osc = audio.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.value = 58;
+      const level = audio.ctx.createGain();
+      // Fade the hum in over a tenth of a second: a hard cut clicks.
+      level.gain.setValueAtTime(0, audio.ctx.currentTime);
+      level.gain.linearRampToValueAtTime(0.018, audio.ctx.currentTime + 0.1);
+      osc.connect(level);
+      level.connect(audio.ctx.destination);
+      osc.start();
+      audio.engineOsc = osc;
+      audio.engineLevel = level;
+    } else if (!on && audio.engineOsc) {
+      // Fade out, then stop: a hard cut clicks here too.
+      const osc = audio.engineOsc;
+      const level = audio.engineLevel;
+      audio.engineOsc = null;
+      audio.engineLevel = null;
+      level.gain.setValueAtTime(level.gain.value, audio.ctx.currentTime);
+      level.gain.linearRampToValueAtTime(0, audio.ctx.currentTime + 0.12);
+      osc.stop(audio.ctx.currentTime + 0.15);
     }
-  } catch (e) { /* silent is fine */ }
+  } catch (err) { /* silence is always acceptable */ }
 }

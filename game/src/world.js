@@ -7,12 +7,12 @@
 // rules. Pure simulation: no canvas, no sound, no DOM — the renderer reads
 // this state and draws it, and the screenshot autopilot drives it.
 import {
-  ANOMALIES, ANOMALY, ASTEROID_HIT, BEACON, COMET, COUNTS, DOCK, FLARE_HIT,
-  HOME, MAW, NOVA, PICKUP, PLANET_BOUNCE, RELIC, RELICS, SCAN, SCORE, SHIP,
-  SITES, SUN, WORLD,
+  WORLD, SUN, SHIP, SCAN, DOCK, PICKUP, ASTEROID_HIT, FLARE_HIT,
+  PLANET_BOUNCE, ANOMALY, ANOMALIES, COMET, RELIC, RELICS, BEACON,
+  FLARE, MAW, NOVA, HOME, SITES, SCORE, COUNTS,
 } from './config.js';
-import { clamp, distance, hashString, int, mulberry32, range, shortLine, wrapAngle } from './random.js';
-import { applyBlackHole, createHazards, flareBurn, flareRadius, stepBeacon, stepFlare, stepNova, FLARE_ERUPT, FLARE_WARN } from './hazards.js';
+import { wrapAngle, shortLine, range, mulberry32, int, hashString, distance, clamp } from './random.js';
+import { stepNova, stepFlare, stepBeacon, applyBlackHole, createHazards, flareRadius, flareBurn, FLARE_WARN, FLARE_ERUPT } from './hazards.js';
 
 export const EVENT_NONE = 0;
 export const EVENT_DISCOVERED = 1;
@@ -29,38 +29,60 @@ export const KIND_CRYSTAL = 'crystal';
 export const KIND_FUEL = 'fuel';
 export const KIND_RELIC = 'relic';
 
-/** Build a fresh system. `seed` fixes every star, rock and crystal. */
-export function createWorld(seed) {
-  const rng = mulberry32(seed);
-  const hazards = createHazards(rng);
-  const sites = SITES.map((def) => ({
+/** The twelve survey sites, placed on their orbits around the sun. */
+function buildSites() {
+  return SITES.map((def) => ({
     ...def,
     x: SUN.x + Math.cos(def.angle) * def.orbit,
     y: SUN.y + Math.sin(def.angle) * def.orbit * 0.82,
     discovered: false,
     seed: hashString(def.id),
   }));
-  const home = {
+}
+
+/** Port Meridian, the ring station the expedition launches from. */
+function buildHome() {
+  return {
     id: 'home', kind: 'station', name: HOME.name,
     x: SUN.x + Math.cos(HOME.angle) * HOME.orbit,
     y: SUN.y + Math.sin(HOME.angle) * HOME.orbit * 0.82,
     size: HOME.size, color: '#7dd8ff', deep: '#1c4a66', glow: '#bfeaff',
   };
+}
+
+/** The starfield: three parallax layers, some of them warm. */
+function buildStars(rng) {
   const stars = [];
   for (let i = 0; i < COUNTS.stars; i += 1) {
-    stars.push({ x: range(rng, 0, WORLD.width), y: range(rng, 0, WORLD.height), r: range(rng, 0.6, 2.4), layer: int(rng, 0, 2), tw: range(rng, 0, Math.PI * 2), warm: rng() < 0.22 });
+    stars.push({
+      x: range(rng, 0, WORLD.width), y: range(rng, 0, WORLD.height),
+      r: range(rng, 0.6, 2.4), layer: int(rng, 0, 2),
+      tw: range(rng, 0, Math.PI * 2), warm: rng() < 0.22,
+    });
   }
+  return stars;
+}
+
+/** The nebulae: slow, huge, coloured breaths of gas. */
+function buildNebulae(rng) {
+  const hues = [265, 200, 320, 180, 20, 290];
   const nebulae = [];
-  const nebulaHues = [265, 200, 320, 180, 20, 290];
   for (let i = 0; i < COUNTS.nebulae; i += 1) {
-    nebulae.push({ x: range(rng, 250, WORLD.width - 250), y: range(rng, 250, WORLD.height - 250), r: range(rng, 280, 560), hue: nebulaHues[i % nebulaHues.length], alpha: range(rng, 0.10, 0.2) });
+    nebulae.push({
+      x: range(rng, 250, WORLD.width - 250), y: range(rng, 250, WORLD.height - 250),
+      r: range(rng, 280, 560), hue: hues[i % hues.length], alpha: range(rng, 0.10, 0.2),
+    });
   }
-  const asteroids = [];
+  return nebulae;
+}
+
+/** The asteroids: a belt between Vesper and Kargol, plus strays everywhere
+ * else — but never near Port Meridian, where the expedition launches. The
+ * belt is thin enough to thread, not a wall: a careful pilot crosses it
+ * without a scratch, and a careless one pays for it. */
+function buildAsteroids(rng, spawnX, spawnY) {
+  const rocks = [];
   for (let i = 0; i < COUNTS.asteroids; i += 1) {
-    // A belt between Vesper and Kargol, plus a few strays everywhere else —
-    // but never near Port Meridian, where the expedition launches. The belt
-    // is thin enough to thread, not a wall: a careful pilot crosses it
-    // without a scratch, and a careless one pays for it.
     const inBelt = rng() < 0.6;
     const a = range(rng, 0, Math.PI * 2);
     const orbit = inBelt ? range(rng, 960, 1080) : range(rng, 480, 1900);
@@ -69,48 +91,64 @@ export function createWorld(seed) {
     const verts = [];
     const n = int(rng, 7, 10);
     for (let v = 0; v < n; v += 1) verts.push(range(rng, 0.7, 1.3));
-    asteroids.push({
+    rocks.push({
       x: clamp(x, 60, WORLD.width - 60), y: clamp(y, 60, WORLD.height - 60),
       r: range(rng, 12, 30), vx: range(rng, -14, 14), vy: range(rng, -14, 14),
       rot: range(rng, 0, Math.PI * 2), spin: range(rng, -0.4, 0.4), verts,
       shade: range(rng, 0.75, 1.1),
     });
   }
-  // The launch lane: the ship starts on the far side of Port Meridian from
-  // the sun, 200 out — just outside the dock ring, and far outside the sun's
-  // flare zone, so a pilot who does not touch the controls is safe until
-  // the first flare. (The old spawn sat inside the erupted flare ring.)
-  const homeDx = home.x - SUN.x;
-  const homeDy = home.y - SUN.y;
-  const homeDist = Math.hypot(homeDx, homeDy);
-  const spawnX = home.x + (homeDx / homeDist) * 200;
-  const spawnY = home.y + (homeDy / homeDist) * 200;
-  const spawnAngle = Math.atan2(homeDy, homeDx);
-  for (const rock of asteroids) {
+  // Keep the launch lane clear: shove any rock too close to the spawn
+  // point well out of the way.
+  for (const rock of rocks) {
     if (distance(rock.x, rock.y, spawnX, spawnY) < 340) {
       rock.x = clamp(rock.x + 500, 60, WORLD.width - 60);
       rock.y = clamp(rock.y - 300, 60, WORLD.height - 60);
     }
   }
+  return rocks;
+}
+
+/** The star-crystals: scattered ones, plus six rich ones parked in a ring
+ * around the Maw, for pilots willing to risk it. */
+function buildCrystals(rng) {
   const crystals = [];
   for (let i = 0; i < COUNTS.crystals; i += 1) {
-    crystals.push({ kind: KIND_CRYSTAL, x: range(rng, 120, WORLD.width - 120), y: range(rng, 120, WORLD.height - 120), active: true, phase: range(rng, 0, Math.PI * 2) });
+    crystals.push({
+      kind: KIND_CRYSTAL,
+      x: range(rng, 120, WORLD.width - 120), y: range(rng, 120, WORLD.height - 120),
+      active: true, phase: range(rng, 0, Math.PI * 2),
+    });
   }
-  // The Maw's orbit holds the richest crystals in the system: six of them
-  // parked in a ring around the black hole, for pilots willing to risk it.
   for (let i = 0; i < 6; i += 1) {
     const a = (i / 6) * Math.PI * 2 + 0.5;
-    crystals.push({ kind: KIND_CRYSTAL, x: MAW.x + Math.cos(a) * 360, y: MAW.y + Math.sin(a) * 360, active: true, phase: range(rng, 0, Math.PI * 2), rich: true });
+    crystals.push({
+      kind: KIND_CRYSTAL,
+      x: MAW.x + Math.cos(a) * 360, y: MAW.y + Math.sin(a) * 360,
+      active: true, phase: range(rng, 0, Math.PI * 2), rich: true,
+    });
   }
-  const fuelPods = [];
+  return crystals;
+}
+
+/** Fuel pods, with two parked near home so a dry ship can always limp back. */
+function buildFuelPods(rng, home) {
+  const pods = [];
   for (let i = 0; i < COUNTS.fuelPods; i += 1) {
-    fuelPods.push({ kind: KIND_FUEL, x: range(rng, 120, WORLD.width - 120), y: range(rng, 120, WORLD.height - 120), active: true, phase: range(rng, 0, Math.PI * 2) });
+    pods.push({
+      kind: KIND_FUEL,
+      x: range(rng, 120, WORLD.width - 120), y: range(rng, 120, WORLD.height - 120),
+      active: true, phase: range(rng, 0, Math.PI * 2),
+    });
   }
-  // Two fuel pods parked near home so a dry ship can always limp back.
-  fuelPods[0].x = home.x + 280; fuelPods[0].y = home.y + 140;
-  fuelPods[1].x = home.x - 160; fuelPods[1].y = home.y - 120;
-  // Four deep-space anomalies drift off the beaten path: a second kind of
-  // discovery for pilots who wander. Each one scans like a site.
+  pods[0].x = home.x + 280; pods[0].y = home.y + 140;
+  pods[1].x = home.x - 160; pods[1].y = home.y - 120;
+  return pods;
+}
+
+/** Four deep-space anomalies drift off the beaten path: a second kind of
+ * discovery for pilots who wander. Each one scans like a site. */
+function buildAnomalies(rng) {
   const anomalies = [];
   for (let i = 0; i < ANOMALY.count; i += 1) {
     const def = ANOMALIES[i];
@@ -122,18 +160,55 @@ export function createWorld(seed) {
       science: ANOMALY.science, yield: ANOMALY.yield, blurb: def.blurb,
     });
   }
-  // Three relics, the rarest finds in the system, each parked near a hazard
-  // on purpose — the best stories are always told in dangerous places.
-  const relics = RELICS.map((def) => ({
+  return anomalies;
+}
+
+/** Three relics, the rarest finds in the system, each parked near a hazard
+ * on purpose — the best stories are always told in dangerous places. */
+function buildRelics(rng) {
+  return RELICS.map((def) => ({
     ...def, kind: KIND_RELIC, active: true, size: 22,
     phase: range(rng, 0, Math.PI * 2),
     science: RELIC.science, yield: RELIC.yield,
   }));
+}
+
+/** Build a fresh system. `seed` fixes every star, rock and crystal. */
+export function createWorld(seed) {
+  const rng = mulberry32(seed);
+  const hazards = createHazards(rng);
+  const sites = buildSites();
+  const home = buildHome();
+  const stars = buildStars(rng);
+  const nebulae = buildNebulae(rng);
+  // The launch lane: the ship starts on the far side of Port Meridian from
+  // the sun, 200 out — just outside the dock ring, and far outside the sun's
+  // flare zone, so a pilot who does not touch the controls is safe until
+  // the first flare. (The old spawn sat inside the erupted flare ring.)
+  const homeDx = home.x - SUN.x;
+  const homeDy = home.y - SUN.y;
+  const homeDist = Math.hypot(homeDx, homeDy);
+  const spawnX = home.x + (homeDx / homeDist) * 200;
+  const spawnY = home.y + (homeDy / homeDist) * 200;
+  const spawnAngle = Math.atan2(homeDy, homeDx);
+  const asteroids = buildAsteroids(rng, spawnX, spawnY);
+  const crystals = buildCrystals(rng);
+  const fuelPods = buildFuelPods(rng, home);
+  const anomalies = buildAnomalies(rng);
+  const relics = buildRelics(rng);
   return {
     seed, time: 0, rng,
-    ship: { x: spawnX, y: spawnY, vx: 0, vy: 0, angle: spawnAngle, hull: SHIP.hull, fuel: SHIP.fuel, thrusting: false, boosting: false, invuln: 0, trail: [] },
+    ship: {
+      x: spawnX, y: spawnY, vx: 0, vy: 0, angle: spawnAngle,
+      hull: SHIP.hull, fuel: SHIP.fuel, thrusting: false, boosting: false,
+      invuln: 0, trail: [],
+    },
     sites, home, stars, nebulae, asteroids, crystals, fuelPods, anomalies, relics,
-    comet: { angle: 0.6, x: 0, y: 0, size: 26, discovered: false, name: 'Comet Halcyon', science: COMET.science, yield: COMET.yield, blurb: 'A once-in-a-decade visitor, tail full of ice and light.' },
+    comet: {
+      angle: 0.6, x: 0, y: 0, size: 26, discovered: false, name: 'Comet Halcyon',
+      science: COMET.science, yield: COMET.yield,
+      blurb: 'A once-in-a-decade visitor, tail full of ice and light.',
+    },
     maw: hazards.maw, flare: hazards.flare, beacon: hazards.beacon, nova: hazards.nova,
     particles: [],
     credits: 0, science: 0, crystalsCollected: 0, anomaliesFound: 0, beaconsSaved: 0, relicsFound: 0,
@@ -150,7 +225,7 @@ export function createWorld(seed) {
 export function resetWorld(world) {
   const fresh = createWorld(world.seed);
   fresh.best = world.best;
-  Object.keys(fresh).forEach((k) => { world[k] = fresh[k]; });
+  for (const k of Object.keys(fresh)) world[k] = fresh[k];
 }
 
 /** Add a line to the survey log (newest first, seven kept). */
@@ -175,7 +250,10 @@ export function burst(world, x, y, color, count, speed) {
   for (let i = 0; i < count; i += 1) {
     const a = world.rng() * Math.PI * 2;
     const v = speed * (0.3 + world.rng() * 0.7);
-    world.particles.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0.7, maxLife: 0.7, size: 2 + world.rng() * 3, color });
+    world.particles.push({
+      x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v,
+      life: 0.7, maxLife: 0.7, size: 2 + world.rng() * 3, color,
+    });
   }
   if (world.particles.length > 320) world.particles.splice(0, world.particles.length - 320);
 }
@@ -212,6 +290,20 @@ export function finishExpedition(world) {
   return true;
 }
 
+/** The nearest of a list of candidates to the ship, as a target record. */
+function nearestOf(world, list, label) {
+  let best = null;
+  let bestD = Infinity;
+  for (const obj of list) {
+    const d = distance(world.ship.x, world.ship.y, obj.x, obj.y);
+    if (d < bestD) {
+      bestD = d;
+      best = { x: obj.x, y: obj.y, name: obj.name, kind: label, distance: d };
+    }
+  }
+  return best;
+}
+
 /**
  * The next thing worth flying to. A live lead jumps the queue — the story
  * points somewhere, and the compass follows the story — then the nearest
@@ -222,25 +314,39 @@ export function finishExpedition(world) {
  */
 export function nextTarget(world) {
   if (world.beacon.active) {
-    return { x: world.beacon.x, y: world.beacon.y, name: `Lifepod ${world.beacon.id}`, kind: 'beacon', distance: distance(world.ship.x, world.ship.y, world.beacon.x, world.beacon.y) };
+    return {
+      x: world.beacon.x, y: world.beacon.y, name: `Lifepod ${world.beacon.id}`,
+      kind: 'beacon', distance: distance(world.ship.x, world.ship.y, world.beacon.x, world.beacon.y),
+    };
   }
   if (world.lead) {
     const target = world.sites.find((s) => s.id === world.lead);
     if (target && !target.discovered) {
-      return { x: target.x, y: target.y, name: target.name, kind: 'lead', distance: distance(world.ship.x, world.ship.y, target.x, target.y) };
+      return {
+        x: target.x, y: target.y, name: target.name, kind: 'lead',
+        distance: distance(world.ship.x, world.ship.y, target.x, target.y),
+      };
     }
   }
+  // Otherwise the nearest uncharted thing: a site, an anomaly, a relic, or
+  // the comet. Each kind is nearest in its own list first, then the closest
+  // of those four wins.
+  const candidates = [
+    nearestOf(world, world.sites.filter((s) => !s.discovered), 'site'),
+    nearestOf(world, world.anomalies.filter((a) => !a.discovered), 'anomaly'),
+    nearestOf(world, world.relics.filter((r) => r.active), 'relic'),
+    world.comet.discovered ? null : nearestOf(world, [world.comet], 'comet'),
+  ].filter(Boolean);
   let best = null;
-  let bestD = Infinity;
-  const consider = (obj, label) => {
-    const d = distance(world.ship.x, world.ship.y, obj.x, obj.y);
-    if (d < bestD) { bestD = d; best = { x: obj.x, y: obj.y, name: obj.name, kind: label, distance: d }; }
-  };
-  for (const site of world.sites) if (!site.discovered) consider(site, 'site');
-  for (const a of world.anomalies) if (!a.discovered) consider(a, 'anomaly');
-  for (const r of world.relics) if (r.active) consider(r, 'relic');
-  if (!world.comet.discovered) consider(world.comet, 'comet');
-  if (!best) return { x: world.home.x, y: world.home.y, name: world.home.name, kind: 'home', distance: distance(world.ship.x, world.ship.y, world.home.x, world.home.y) };
+  for (const c of candidates) {
+    if (!best || c.distance < best.distance) best = c;
+  }
+  if (!best) {
+    return {
+      x: world.home.x, y: world.home.y, name: world.home.name, kind: 'home',
+      distance: distance(world.ship.x, world.ship.y, world.home.x, world.home.y),
+    };
+  }
   return best;
 }
 
@@ -262,54 +368,49 @@ function nearestScannable(world, maxRange) {
 }
 
 /**
- * Step the simulation by `dt` seconds. `input` is {left, right, thrust,
- * brake, boost, scan, waypoint} — all plain booleans/numbers, so the
- * autopilot and the keyboard drive the same code. Returns an event bitmask.
+ * The launch: the first seconds are a cinematic, not a flight. The ship
+ * pulls away from the dock on its own, the camera draws back, and the sun's
+ * clock does not start until the pilot has the stick. The first half of the
+ * launch adds speed; the second half bleeds it down to a cruise the pilot
+ * can steer — the old launch handed over at 564, faster than the game's own
+ * top speed, and the ship coasted away from the first lead while the pilot
+ * was still reading the screen. Returns true while the launch is still running.
  */
-export function stepWorld(world, input, dt) {
-  if (world.screen !== 'play') return EVENT_NONE;
-  let events = EVENT_NONE;
+function runLaunch(world, dt) {
+  if (world.launch <= 0) return false;
+  world.launch -= dt;
   const ship = world.ship;
-  world.time += dt;
-  if (world.bannerTime > 0) world.bannerTime -= dt;
-  if (world.card && world.card.ttl > 0) world.card.ttl -= dt;
-  if (world.shake > 0) world.shake = Math.max(0, world.shake - dt * 2.2);
-
-  // --- the launch: the first seconds are a cinematic, not a flight. The
-  // ship pulls away from the dock on its own, the camera draws back, and
-  // the sun's clock does not start until the pilot has the stick. The first
-  // half of the launch adds speed; the second half bleeds it down to a
-  // cruise the pilot can steer — the old launch handed over at 564, faster
-  // than the game's own top speed, and the ship coasted away from the first
-  // lead while the pilot was still reading the screen. ---
-  if (world.launch > 0) {
-    world.launch -= dt;
-    const away = Math.atan2(ship.y - world.home.y, ship.x - world.home.x);
-    ship.angle = away;
-    ship.thrusting = true;
-    if (world.launch > 1.3) {
-      ship.vx += Math.cos(away) * SHIP.thrust * 0.7 * dt;
-      ship.vy += Math.sin(away) * SHIP.thrust * 0.7 * dt;
-    } else {
-      const speed = Math.hypot(ship.vx, ship.vy);
-      if (speed > SHIP.cruiseSpeed) {
-        const k = Math.min(1, 2.4 * dt);
-        ship.vx += (Math.cos(away) * SHIP.cruiseSpeed - ship.vx) * k;
-        ship.vy += (Math.sin(away) * SHIP.cruiseSpeed - ship.vy) * k;
-      }
+  const away = Math.atan2(ship.y - world.home.y, ship.x - world.home.x);
+  ship.angle = away;
+  ship.thrusting = true;
+  if (world.launch > 1.3) {
+    ship.vx += Math.cos(away) * SHIP.thrust * 0.7 * dt;
+    ship.vy += Math.sin(away) * SHIP.thrust * 0.7 * dt;
+  } else {
+    const speed = Math.hypot(ship.vx, ship.vy);
+    if (speed > SHIP.cruiseSpeed) {
+      const k = Math.min(1, 2.4 * dt);
+      ship.vx += (Math.cos(away) * SHIP.cruiseSpeed - ship.vx) * k;
+      ship.vy += (Math.sin(away) * SHIP.cruiseSpeed - ship.vy) * k;
     }
-    ship.x = clamp(ship.x + ship.vx * dt, 20, WORLD.width - 20);
-    ship.y = clamp(ship.y + ship.vy * dt, 20, WORLD.height - 20);
-    world.camera.x += (ship.x - world.camera.x) * Math.min(1, 4 * dt);
-    world.camera.y += (ship.y - world.camera.y) * Math.min(1, 4 * dt);
-    ship.trail.unshift({ x: ship.x, y: ship.y });
-    if (ship.trail.length > 22) ship.trail.length = 22;
-    return EVENT_NONE;
   }
+  ship.x = clamp(ship.x + ship.vx * dt, 20, WORLD.width - 20);
+  ship.y = clamp(ship.y + ship.vy * dt, 20, WORLD.height - 20);
+  world.camera.x += (ship.x - world.camera.x) * Math.min(1, 4 * dt);
+  world.camera.y += (ship.y - world.camera.y) * Math.min(1, 4 * dt);
+  ship.trail.unshift({ x: ship.x, y: ship.y });
+  if (ship.trail.length > 22) ship.trail.length = 22;
+  return true;
+}
 
-  // --- hazards tick first: the nova clock, the flare clock, the beacon,
-  // the Maw's pull. The nova is the spine of the run: at zero the sun dies
-  // and the expedition ends in a final transmission. ---
+/**
+ * Tick the hazards: the nova clock, the flare clock, the beacon, the Maw's
+ * pull. The nova is the spine of the run: at zero the sun dies and the
+ * expedition ends in a final transmission. Returns an event bitmask, or the
+ * string 'nova' when the sun has gone and the step must end here.
+ */
+function tickHazards(world, dt) {
+  let events = EVENT_NONE;
   const novaChange = stepNova(world, dt);
   if (novaChange === 'warn') {
     events |= EVENT_NOVA;
@@ -318,11 +419,10 @@ export function stepWorld(world, input, dt) {
   } else if (novaChange === 'nova') {
     world.screen = 'nova';
     world.overReason = 'nova';
-    events |= EVENT_NOVA | EVENT_OVER;
     burst(world, SUN.x, SUN.y, '#ffffff', 60, 420);
-    burst(world, ship.x, ship.y, '#ffd27a', 24, 200);
+    burst(world, world.ship.x, world.ship.y, '#ffd27a', 24, 200);
     addLog(world, 'The sun has gone nova. Final transmission sent.', 'warn');
-    return events;
+    return 'nova';
   }
   const flareChange = stepFlare(world, dt);
   if (flareChange === FLARE_WARN) {
@@ -349,8 +449,12 @@ export function stepWorld(world, input, dt) {
   if (mawDamage > 0 && Math.floor(world.time * 2) !== Math.floor((world.time - dt) * 2)) {
     addLog(world, 'The Maw is tearing at the hull — pull away!', 'warn');
   }
+  return events;
+}
 
-  // --- the comet rides its long ellipse around the sun ---
+/** The drifters: the comet rides its long ellipse, the anomalies wander,
+ * the relics shimmer, the particles age and fade. */
+function driftObjects(world, dt) {
   world.comet.angle += (Math.PI * 2 / COMET.period) * dt;
   world.comet.x = SUN.x + Math.cos(world.comet.angle) * COMET.orbitA;
   world.comet.y = SUN.y + Math.sin(world.comet.angle) * COMET.orbitB * 0.82;
@@ -362,7 +466,6 @@ export function stepWorld(world, input, dt) {
     if (a.y < 200 || a.y > WORLD.height - 200) a.vy *= -1;
   }
   for (const r of world.relics) r.phase += dt * 0.9;
-  // --- particles age and drift ---
   for (let i = world.particles.length - 1; i >= 0; i -= 1) {
     const p = world.particles[i];
     p.life -= dt;
@@ -372,8 +475,20 @@ export function stepWorld(world, input, dt) {
     p.vy *= 0.98;
     if (p.life <= 0) world.particles.splice(i, 1);
   }
+}
 
-  // --- steering and thrust (Newtonian: velocity persists, drag is gentle) ---
+/**
+ * Steering and thrust (Newtonian: velocity persists, drag is gentle). The
+ * brake is an explicit "stop" and it wins over the waypoint. The waypoint
+ * is a stale, forgotten order — a click from a minute ago — and if it keeps
+ * the throttle open while the pilot brakes, the two fight: below ~130 speed
+ * the thrust (340) beats the brake (2.6×speed), so a ship braking into Port
+ * Meridian settles into a stable orbit at ~140 out, ~80 speed, and never
+ * docks. The keyboard thrust (W) is a live order and still counts; only the
+ * remembered waypoint yields.
+ */
+function flyShip(world, input, dt) {
+  const ship = world.ship;
   if (input.left) ship.angle -= SHIP.turn * dt;
   if (input.right) ship.angle += SHIP.turn * dt;
   if (input.waypoint) {
@@ -381,13 +496,6 @@ export function stepWorld(world, input, dt) {
     const diff = wrapAngle(want - ship.angle);
     ship.angle += clamp(diff, -SHIP.turn * dt, SHIP.turn * dt);
   }
-  // The brake is an explicit "stop" and it wins over the waypoint. The
-  // waypoint is a stale, forgotten order — a click from a minute ago —
-  // and if it keeps the throttle open while the pilot brakes, the two
-  // fight: below ~130 speed the thrust (340) beats the brake (2.6×speed),
-  // so a ship braking into Port Meridian settles into a stable orbit at
-  // ~140 out, ~80 speed, and never docks. The keyboard thrust (W) is a
-  // live order and still counts; only the remembered waypoint yields.
   const wantThrust = (input.thrust || input.waypoint) && !input.brake;
   const boosting = wantThrust && input.boost && ship.fuel > 0;
   ship.thrusting = wantThrust && ship.fuel > 0;
@@ -400,7 +508,12 @@ export function stepWorld(world, input, dt) {
     // Exhaust sparks trail behind the nozzle.
     const bx = ship.x - Math.cos(ship.angle) * 18;
     const by = ship.y - Math.sin(ship.angle) * 18;
-    world.particles.push({ x: bx, y: by, vx: -Math.cos(ship.angle) * 90 + (world.rng() - 0.5) * 40, vy: -Math.sin(ship.angle) * 90 + (world.rng() - 0.5) * 40, life: 0.45, maxLife: 0.45, size: 2.5, color: boosting ? '#ffb347' : '#7dd8ff' });
+    world.particles.push({
+      x: bx, y: by,
+      vx: -Math.cos(ship.angle) * 90 + (world.rng() - 0.5) * 40,
+      vy: -Math.sin(ship.angle) * 90 + (world.rng() - 0.5) * 40,
+      life: 0.45, maxLife: 0.45, size: 2.5, color: boosting ? '#ffb347' : '#7dd8ff',
+    });
   }
   if (input.brake) {
     ship.vx *= Math.max(0, 1 - SHIP.brake * dt);
@@ -421,13 +534,14 @@ export function stepWorld(world, input, dt) {
   // Remember the trail so the renderer can draw a fading wake.
   ship.trail.unshift({ x: ship.x, y: ship.y });
   if (ship.trail.length > 22) ship.trail.length = 22;
+  return speed;
+}
 
-  // --- camera follows the ship ---
-  world.camera.x += (ship.x - world.camera.x) * Math.min(1, 4 * dt);
-  world.camera.y += (ship.y - world.camera.y) * Math.min(1, 4 * dt);
-
-  // --- asteroids drift and hit (one hit grants brief invulnerability, so a
-  // single rock cannot shred the hull frame after frame) ---
+/** Asteroids drift and hit (one hit grants brief invulnerability, so a
+ * single rock cannot shred the hull frame after frame). */
+function collideAsteroids(world, dt) {
+  let events = EVENT_NONE;
+  const ship = world.ship;
   if (ship.invuln > 0) ship.invuln -= dt;
   for (const rock of world.asteroids) {
     rock.x += rock.vx * dt;
@@ -452,160 +566,231 @@ export function stepWorld(world, input, dt) {
       setBanner(world, 'HULL BREACH', 'Asteroid strike — check the damage');
     }
   }
+  return events;
+}
 
-  // --- the sun's flare zone burns (harder while a flare erupts) ---
-  // A docked ship is inside the station: the flare cannot touch it.
+/** The sun's flare zone burns (harder while a flare erupts). A docked ship
+ * is inside the station: the flare cannot touch it. */
+function burnInFlare(world, dt) {
+  const ship = world.ship;
   const sunD = distance(ship.x, ship.y, SUN.x, SUN.y);
-  if (!world.docked && sunD < flareRadius(world.flare)) {
-    ship.hull -= flareBurn(world.flare) * dt;
-    if (Math.floor(world.time * 2) !== Math.floor((world.time - dt) * 2)) {
-      addLog(world, world.flare.phase === FLARE_ERUPT ? 'Solar flare burning the hull — get clear!' : 'Warning: solar flare zone — hull burning!', 'warn');
-    }
+  if (world.docked || sunD >= flareRadius(world.flare)) return;
+  ship.hull -= flareBurn(world.flare) * dt;
+  if (Math.floor(world.time * 2) !== Math.floor((world.time - dt) * 2)) {
+    addLog(world, world.flare.phase === FLARE_ERUPT
+      ? 'Solar flare burning the hull — get clear!'
+      : 'Warning: solar flare zone — hull burning!', 'warn');
   }
+}
 
-  // --- planets are solid: bounce off, hard hits hurt ---
+/** Planets are solid: bounce off, hard hits hurt. */
+function bouncePlanets(world) {
+  let events = EVENT_NONE;
+  const ship = world.ship;
   for (const site of world.sites) {
     if (site.kind !== 'planet') continue;
     const d = distance(ship.x, ship.y, site.x, site.y);
-    if (d < site.size + SHIP.radius) {
-      const push = Math.atan2(ship.y - site.y, ship.x - site.x);
-      ship.x = site.x + Math.cos(push) * (site.size + SHIP.radius + 1);
-      ship.y = site.y + Math.sin(push) * (site.size + SHIP.radius + 1);
-      const into = -(Math.cos(push) * ship.vx + Math.sin(push) * ship.vy);
-      if (into > 120 && ship.invuln <= 0) {
-        ship.hull -= PLANET_BOUNCE;
-        ship.invuln = 0.8;
-        world.shake = 0.7;
-        events |= EVENT_HIT;
-        burst(world, ship.x, ship.y, '#ff8a66', 10, 120);
-        addLog(world, `Hard landing on ${site.name} (-${PLANET_BOUNCE} hull).`, 'warn');
-      }
-      ship.vx = Math.cos(push) * Math.abs(into) * 0.5 + ship.vx * 0.4;
-      ship.vy = Math.sin(push) * Math.abs(into) * 0.5 + ship.vy * 0.4;
+    if (d >= site.size + SHIP.radius) continue;
+    const push = Math.atan2(ship.y - site.y, ship.x - site.x);
+    ship.x = site.x + Math.cos(push) * (site.size + SHIP.radius + 1);
+    ship.y = site.y + Math.sin(push) * (site.size + SHIP.radius + 1);
+    const into = -(Math.cos(push) * ship.vx + Math.sin(push) * ship.vy);
+    if (into > 120 && ship.invuln <= 0) {
+      ship.hull -= PLANET_BOUNCE;
+      ship.invuln = 0.8;
+      world.shake = 0.7;
+      events |= EVENT_HIT;
+      burst(world, ship.x, ship.y, '#ff8a66', 10, 120);
+      addLog(world, `Hard landing on ${site.name} (-${PLANET_BOUNCE} hull).`, 'warn');
     }
+    ship.vx = Math.cos(push) * Math.abs(into) * 0.5 + ship.vx * 0.4;
+    ship.vy = Math.sin(push) * Math.abs(into) * 0.5 + ship.vy * 0.4;
   }
+  return events;
+}
 
-  // --- pickups: crystals pay, fuel pods refuel, relics are the rarest finds ---
+/** Pickups: crystals pay, fuel pods refuel, relics are the rarest finds. */
+function collectPickups(world) {
+  let events = EVENT_NONE;
+  const ship = world.ship;
   for (const item of [...world.crystals, ...world.fuelPods, ...world.relics]) {
     if (!item.active) continue;
-    if (distance(ship.x, ship.y, item.x, item.y) < PICKUP.radius + SHIP.radius) {
-      item.active = false;
-      events |= EVENT_PICKUP;
-      if (item.kind === KIND_CRYSTAL) {
-        const pay = item.rich ? PICKUP.crystalCredits * 2 : PICKUP.crystalCredits;
-        world.credits += pay;
-        world.crystalsCollected += 1;
-        burst(world, item.x, item.y, '#8fe8ff', 10, 110);
-        addLog(world, item.rich ? `Rich star-crystal from the Maw's orbit (+${pay} credits).` : `Star-crystal recovered (+${pay} credits).`, 'pickup');
-      } else if (item.kind === KIND_FUEL) {
-        ship.fuel = Math.min(100, ship.fuel + PICKUP.fuelAmount);
-        burst(world, item.x, item.y, '#7dff9a', 10, 110);
-        addLog(world, `Fuel pod collected (+${PICKUP.fuelAmount} fuel).`, 'pickup');
-      } else {
-        world.science += item.science;
-        world.credits += item.yield;
-        world.relicsFound += 1;
-        events |= EVENT_RELIC;
-        burst(world, item.x, item.y, '#ffd27a', 26, 200);
-        addLog(world, `Relic recovered: ${item.name} — ${shortLine(item.blurb)}`, 'find');
-        setBanner(world, `RELIC: ${item.name.toUpperCase()}`, item.blurb);
-        setCard(world, item.name, item.blurb, `+${item.science} science · +${item.yield} cr`, '');
-      }
+    if (distance(ship.x, ship.y, item.x, item.y) >= PICKUP.radius + SHIP.radius) continue;
+    item.active = false;
+    events |= EVENT_PICKUP;
+    if (item.kind === KIND_CRYSTAL) {
+      const pay = item.rich ? PICKUP.crystalCredits * 2 : PICKUP.crystalCredits;
+      world.credits += pay;
+      world.crystalsCollected += 1;
+      burst(world, item.x, item.y, '#8fe8ff', 10, 110);
+      addLog(world, item.rich
+        ? `Rich star-crystal from the Maw's orbit (+${pay} credits).`
+        : `Star-crystal recovered (+${pay} credits).`, 'pickup');
+    } else if (item.kind === KIND_FUEL) {
+      ship.fuel = Math.min(100, ship.fuel + PICKUP.fuelAmount);
+      burst(world, item.x, item.y, '#7dff9a', 10, 110);
+      addLog(world, `Fuel pod collected (+${PICKUP.fuelAmount} fuel).`, 'pickup');
+    } else {
+      world.science += item.science;
+      world.credits += item.yield;
+      world.relicsFound += 1;
+      events |= EVENT_RELIC;
+      burst(world, item.x, item.y, '#ffd27a', 26, 200);
+      addLog(world, `Relic recovered: ${item.name} — ${shortLine(item.blurb)}`, 'find');
+      setBanner(world, `RELIC: ${item.name.toUpperCase()}`, item.blurb);
+      setCard(world, item.name, item.blurb, `+${item.science} science · +${item.yield} cr`, '');
     }
   }
+  return events;
+}
 
-  // --- scanning: hold E near an uncharted site, anomaly, comet or lifepod.
-  // The scan is sticky: once it locks onto a target it stays locked while
-  // that target is in range, even if another find drifts marginally closer.
-  // Without that, the scan flickers between two near finds and never
-  // finishes — the pilot holds the beam on one thing until it is charted. ---
+/** Finish a scan: pay out the find, open the next chapter of the story. */
+function completeScan(world, target) {
+  let events = EVENT_DISCOVERED;
+  world.science += target.science;
+  world.credits += target.yield;
+  world.scan = { site: null, progress: 0 };
+  burst(world, target.x, target.y, '#a5f3c0', 26, 200);
+  const reward = `+${target.science} science · +${target.yield} cr`;
+  // The log keeps the headline, not the receipt: the reward already shows
+  // on the discovery card, so a log line that repeats it is a line that gets
+  // cut off mid-sentence in a still frame. Chart lines carry one thought —
+  // the find and its first clause.
+  if (target.kind === 'anomaly') {
+    target.discovered = true;
+    world.anomaliesFound += 1;
+    addLog(world, `Anomaly resolved: ${target.name} — ${shortLine(target.blurb)}`, 'find');
+    setBanner(world, `${target.name.toUpperCase()} RESOLVED`, target.blurb);
+    setCard(world, target.name, target.blurb, reward, '');
+  } else if (target.kind === 'beacon') {
+    world.beacon.active = false;
+    world.beacon.next = BEACON.interval;
+    world.beaconsSaved += 1;
+    events |= EVENT_BEACON;
+    addLog(world, `Lifepod ${world.beacon.id} recovered — a survivor, safe aboard.`, 'find');
+    setBanner(world, 'SURVIVOR RESCUED', 'A lifepod crew is safe aboard the Kestrel');
+    setCard(world, `Lifepod ${world.beacon.id}`, target.blurb, reward, '');
+  } else if (target.kind === 'comet' || target.name === 'Comet Halcyon') {
+    target.discovered = true;
+    addLog(world, `Comet Halcyon charted — ${shortLine(target.blurb)}`, 'find');
+    setBanner(world, 'COMET HALCYON CHARTED', target.blurb);
+    setCard(world, 'Comet Halcyon', target.blurb, reward, '');
+  } else {
+    target.discovered = true;
+    // Charting a site opens the next chapter: the lead points at the next
+    // find, and the compass follows the story.
+    world.lead = target.leadTo || null;
+    const next = world.sites.find((s) => s.id === world.lead);
+    addLog(world, `Charted ${target.name} — ${shortLine(target.blurb)}`, 'find');
+    if (next) addLog(world, `LEAD → ${next.name}: ${shortLine(target.lead)}`, 'lead');
+    setBanner(world, `${target.name.toUpperCase()} CHARTED`, target.blurb);
+    setCard(world, target.name, target.blurb, reward, next ? `LEAD → ${next.name}: ${target.lead}` : '');
+  }
+  return events;
+}
+
+/**
+ * Scanning: hold E near an uncharted site, anomaly, comet or lifepod. The
+ * scan is sticky: once it locks onto a target it stays locked while that
+ * target is in range, even if another find drifts marginally closer.
+ * Without that, the scan flickers between two near finds and never
+ * finishes — the pilot holds the beam on one thing until it is charted.
+ */
+function scanStep(world, input, dt) {
   let target = world.scan.site;
-  if (target && (!input.scan || target.discovered || distance(ship.x, ship.y, target.x, target.y) >= (target.size || 0) + SCAN.range)) {
+  const outOfRange = target && (target.discovered || distance(world.ship.x, world.ship.y, target.x, target.y) >= (target.size || 0) + SCAN.range);
+  if (target && (!input.scan || outOfRange)) {
     target = null;
     world.scan = { site: null, progress: 0 };
   }
   if (!target) target = nearestScannable(world, SCAN.range + 60);
-  if (input.scan && target && distance(ship.x, ship.y, target.x, target.y) < (target.size || 0) + SCAN.range) {
+  const inRange = target && distance(world.ship.x, world.ship.y, target.x, target.y) < (target.size || 0) + SCAN.range;
+  if (input.scan && inRange) {
     if (world.scan.site !== target) world.scan = { site: target, progress: 0 };
     world.scan.progress += dt / SCAN.seconds;
-    if (world.scan.progress >= 1) {
-      world.science += target.science;
-      world.credits += target.yield;
-      world.scan = { site: null, progress: 0 };
-      events |= EVENT_DISCOVERED;
-      burst(world, target.x, target.y, '#a5f3c0', 26, 200);
-      const reward = `+${target.science} science · +${target.yield} cr`;
-      // The log keeps the headline, not the receipt: the reward already
-      // shows on the discovery card, so a log line that repeats it is a
-      // line that gets cut off mid-sentence in a still frame. Chart lines
-      // carry one thought — the find and its first clause.
-      if (target.kind === 'anomaly') {
-        target.discovered = true;
-        world.anomaliesFound += 1;
-        addLog(world, `Anomaly resolved: ${target.name} — ${shortLine(target.blurb)}`, 'find');
-        setBanner(world, `${target.name.toUpperCase()} RESOLVED`, target.blurb);
-        setCard(world, target.name, target.blurb, reward, '');
-      } else if (target.kind === 'beacon') {
-        world.beacon.active = false;
-        world.beacon.next = BEACON.interval;
-        world.beaconsSaved += 1;
-        events |= EVENT_BEACON;
-        addLog(world, `Lifepod ${world.beacon.id} recovered — a survivor, safe aboard.`, 'find');
-        setBanner(world, 'SURVIVOR RESCUED', 'A lifepod crew is safe aboard the Kestrel');
-        setCard(world, `Lifepod ${world.beacon.id}`, target.blurb, reward, '');
-      } else if (target.kind === 'comet' || target.name === 'Comet Halcyon') {
-        target.discovered = true;
-        addLog(world, `Comet Halcyon charted — ${shortLine(target.blurb)}`, 'find');
-        setBanner(world, 'COMET HALCYON CHARTED', target.blurb);
-        setCard(world, 'Comet Halcyon', target.blurb, reward, '');
-      } else {
-        target.discovered = true;
-        // Charting a site opens the next chapter: the lead points at the
-        // next find, and the compass follows the story.
-        world.lead = target.leadTo || null;
-        const next = world.sites.find((s) => s.id === world.lead);
-        addLog(world, `Charted ${target.name} — ${shortLine(target.blurb)}`, 'find');
-        if (next) addLog(world, `LEAD → ${next.name}: ${shortLine(target.lead)}`, 'lead');
-        setBanner(world, `${target.name.toUpperCase()} CHARTED`, target.blurb);
-        setCard(world, target.name, target.blurb, reward, next ? `LEAD → ${next.name}: ${target.lead}` : '');
-      }
-    }
+    if (world.scan.progress >= 1) return completeScan(world, target);
   } else {
     world.scan = { site: null, progress: 0 };
   }
+  return EVENT_NONE;
+}
 
-  // --- docking at Port Meridian: refuel, repair, and the choice to finish.
-  // The station is a safe harbour, and its service is free: the old version
-  // charged credits and waived the bill when the pilot was broke, which
-  // meant the price was never real. The price of docking is the time it
-  // costs to fly home — and with the dock bonus at 3 credits a second, an
-  // early return is now a genuine decision. Docking does NOT end the run by
-  // itself — ending is a deliberate choice (press ENTER while docked),
-  // because a surveyor racing past the station, or one who only needs a
-  // patch, must not lose their expedition by accident. ---
-  const homeD = distance(ship.x, ship.y, world.home.x, world.home.y);
+/**
+ * Docking at Port Meridian: refuel, repair, and the choice to finish. The
+ * station is a safe harbour, and its service is free: the old version
+ * charged credits and waived the bill when the pilot was broke, which meant
+ * the price was never real. The price of docking is the time it costs to fly
+ * home — and with the dock bonus at 3 credits a second, an early return is
+ * now a genuine decision. Docking does NOT end the run by itself — ending is
+ * a deliberate choice (press ENTER while docked), because a surveyor racing
+ * past the station, or one who only needs a patch, must not lose their
+ * expedition by accident.
+ */
+function dockStep(world, input) {
+  const homeD = distance(world.ship.x, world.ship.y, world.home.x, world.home.y);
   const wasDocked = world.docked;
-  const dockSpeed = Math.hypot(ship.vx, ship.vy);
+  // Speed is read here, after collisions: a bounce off a planet or a rock
+  // changes the velocity, and the dock only counts if the ship is slow now.
+  const dockSpeed = Math.hypot(world.ship.vx, world.ship.vy);
   world.docked = homeD < DOCK.range && dockSpeed < 60;
-  if (world.docked && !wasDocked) {
-    events |= EVENT_DOCKED;
-    // Moored is moored: drop the stale waypoint, or the moment the pilot
-    // releases the brake the ship throttles straight through the station
-    // and out of the dock again.
-    input.waypoint = null;
-    let note = 'Docked at Port Meridian.';
-    if (ship.fuel < 100) {
-      ship.fuel = 100;
-      note += ' Refuelled.';
-    }
-    if (ship.hull < 100) {
-      ship.hull = Math.min(100, ship.hull + DOCK.repairAmount);
-      note += ' Hull patched.';
-    }
-    addLog(world, note, 'info');
+  if (!world.docked || wasDocked) return EVENT_NONE;
+  // Moored is moored: drop the stale waypoint, or the moment the pilot
+  // releases the brake the ship throttles straight through the station
+  // and out of the dock again.
+  input.waypoint = null;
+  let note = 'Docked at Port Meridian.';
+  if (world.ship.fuel < 100) {
+    world.ship.fuel = 100;
+    note += ' Refuelled.';
   }
+  if (world.ship.hull < 100) {
+    world.ship.hull = Math.min(100, world.ship.hull + DOCK.repairAmount);
+    note += ' Hull patched.';
+  }
+  addLog(world, note, 'info');
+  return EVENT_DOCKED;
+}
 
-  // --- endings ---
+/**
+ * Step the simulation by `dt` seconds. `input` is {left, right, thrust,
+ * brake, boost, scan, waypoint} — all plain booleans/numbers, so the
+ * autopilot and the keyboard drive the same code. Returns an event bitmask.
+ */
+export function stepWorld(world, input, dt) {
+  if (world.screen !== 'play') return EVENT_NONE;
+  let events = EVENT_NONE;
+  const ship = world.ship;
+  world.time += dt;
+  if (world.bannerTime > 0) world.bannerTime -= dt;
+  if (world.card && world.card.ttl > 0) world.card.ttl -= dt;
+  if (world.shake > 0) world.shake = Math.max(0, world.shake - dt * 2.2);
+
+  // The launch runs first and alone: while it lasts, nothing else ticks.
+  if (runLaunch(world, dt)) return EVENT_NONE;
+
+  // Hazards tick first: the nova clock, the flare clock, the beacon, the
+  // Maw's pull. The nova ends the step on its own.
+  const hazardEvents = tickHazards(world, dt);
+  if (hazardEvents === 'nova') return EVENT_NOVA | EVENT_OVER;
+  events |= hazardEvents;
+
+  driftObjects(world, dt);
+  // Speed after drag, before collisions: the stranded check reads it — a
+  // ship out of fuel only counts as stranded once it has drifted to a stop.
+  const speed = flyShip(world, input, dt);
+
+  // The camera follows the ship.
+  world.camera.x += (ship.x - world.camera.x) * Math.min(1, 4 * dt);
+  world.camera.y += (ship.y - world.camera.y) * Math.min(1, 4 * dt);
+
+  events |= collideAsteroids(world, dt);
+  burnInFlare(world, dt);
+  events |= bouncePlanets(world);
+  events |= collectPickups(world);
+  events |= scanStep(world, input, dt);
+  events |= dockStep(world, input);
+
+  // Endings.
   if (ship.hull <= 0) {
     ship.hull = 0;
     world.screen = 'over';

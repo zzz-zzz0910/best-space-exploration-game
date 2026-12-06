@@ -1,45 +1,53 @@
-// Starlight Cartographer VI — planet surfaces. Each world gets its own
-// painter, seeded from its name so the same planet always looks the same:
+// Starlight Cartographer VI — world surfaces. Every site gets its own
+// look, seeded from its name so the same world always looks the same:
 // cratered gold, cloud seas, storm bands, a furnace, green continents, ice
-// cracks, a ringed ember, and the angular hulls of the derelicts. Every
-// sphere also gets a day side and a night side — a terminator and a lit rim
-// on the sun side — so the worlds read as round and lit, not flat.
+// cracks, a ringed ember, and the angular hulls of the derelicts. A sphere
+// also gets a day side and a night side — a dark wash away from the sun and
+// a lit rim on the sun side — so the worlds read as round and lit, not flat.
 //
-// A planet's surface is painted once, to an offscreen canvas, when the
-// world is built, and the frame just stamps the picture. Only the things
+// The static picture is painted once, to an offscreen canvas, when the
+// world is built, and each frame just stamps the picture. Only the things
 // that actually move — the shepherd moons, the wreck's blinking light, the
-// charted ring — are drawn per frame. Pure drawing: these functions take a
-// canvas context and a site, and paint.
+// charted ring — are drawn per frame. These functions take a canvas context
+// and a site, and paint; they never touch game state.
 import { SUN } from './config.js';
 import { mulberry32, range } from './random.js';
 
-/** The angle from a site toward the sun, for the lit rim and terminator. */
-function sunAngle(site) {
+/** The direction from a site toward the sun, for the lit rim and the night. */
+function sunDirection(site) {
   return Math.atan2(SUN.y - site.y, SUN.x - site.x);
 }
 
-/** Paint the night side: a dark wash on the half away from the sun. */
-function paintNight(ctx, site, alpha) {
-  const a = sunAngle(site);
+/** One point spread evenly across a disc of `radius`, from the seeded rng. */
+function scatterPoint(rng, radius) {
+  const a = rng() * Math.PI * 2;
+  const d = Math.sqrt(rng()) * radius;
+  return { x: Math.cos(a) * d, y: Math.sin(a) * d };
+}
+
+/** The night side: a dark wash over the half turned away from the sun. */
+function shadeNight(ctx, site, strength) {
+  const a = sunDirection(site);
+  const r = site.size;
   ctx.save();
   ctx.beginPath();
-  ctx.arc(0, 0, site.size, 0, Math.PI * 2);
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
   ctx.clip();
-  const grad = ctx.createLinearGradient(
-    -Math.cos(a) * site.size, -Math.sin(a) * site.size,
-    Math.cos(a) * site.size, Math.sin(a) * site.size,
+  const wash = ctx.createLinearGradient(
+    -Math.cos(a) * r, -Math.sin(a) * r,
+    Math.cos(a) * r, Math.sin(a) * r,
   );
-  grad.addColorStop(0, `rgba(2, 4, 12, ${alpha})`);
-  grad.addColorStop(0.55, 'rgba(2, 4, 12, 0)');
-  grad.addColorStop(1, 'rgba(2, 4, 12, 0)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(-site.size, -site.size, site.size * 2, site.size * 2);
+  wash.addColorStop(0, `rgba(2, 4, 12, ${strength})`);
+  wash.addColorStop(0.55, 'rgba(2, 4, 12, 0)');
+  wash.addColorStop(1, 'rgba(2, 4, 12, 0)');
+  ctx.fillStyle = wash;
+  ctx.fillRect(-r, -r, r * 2, r * 2);
   ctx.restore();
 }
 
 /** A thin lit rim on the sun side of the sphere. */
-function paintRim(ctx, site) {
-  const a = sunAngle(site);
+function edgeLight(ctx, site) {
+  const a = sunDirection(site);
   ctx.save();
   ctx.beginPath();
   ctx.arc(0, 0, site.size - 1, a - 1.1, a + 1.1);
@@ -50,46 +58,40 @@ function paintRim(ctx, site) {
   ctx.restore();
 }
 
-function paintCraters(ctx, site, rng) {
+function craters(ctx, site, rng) {
   for (let i = 0; i < 26; i += 1) {
-    const a = rng() * Math.PI * 2;
-    const d = Math.sqrt(rng()) * (site.size - 8);
+    const p = scatterPoint(rng, site.size - 8);
     const r = 3 + rng() * 9;
-    const x = Math.cos(a) * d;
-    const y = Math.sin(a) * d;
     ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(0, 0, 0, 0.18)';
     ctx.fill();
     ctx.beginPath();
-    ctx.arc(x - r * 0.25, y - r * 0.25, r * 0.7, 0, Math.PI * 2);
+    ctx.arc(p.x - r * 0.25, p.y - r * 0.25, r * 0.7, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(255, 255, 255, 0.10)';
     ctx.fill();
   }
 }
 
-function paintClouds(ctx, site, rng) {
+function clouds(ctx, site, rng) {
   for (let i = 0; i < 16; i += 1) {
-    const a = rng() * Math.PI * 2;
-    const d = Math.sqrt(rng()) * (site.size - 6);
-    const x = Math.cos(a) * d;
-    const y = Math.sin(a) * d;
+    const p = scatterPoint(rng, site.size - 6);
     const r = 6 + rng() * 16;
-    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
     g.addColorStop(0, 'rgba(255, 255, 255, 0.28)');
     g.addColorStop(1, 'rgba(255, 255, 255, 0)');
     ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
     ctx.fill();
   }
 }
 
-function paintBands(ctx, site, rng) {
-  const bands = 5 + Math.floor(rng() * 3);
-  for (let i = 0; i < bands; i += 1) {
-    const y = -site.size + ((i + 0.5) / bands) * site.size * 2;
-    const h = (site.size * 2) / bands * (0.5 + rng() * 0.4);
+function bands(ctx, site, rng) {
+  const count = 5 + Math.floor(rng() * 3);
+  for (let i = 0; i < count; i += 1) {
+    const y = -site.size + ((i + 0.5) / count) * site.size * 2;
+    const h = (site.size * 2) / count * (0.5 + rng() * 0.4);
     ctx.beginPath();
     ctx.ellipse(0, y, site.size * 0.98, h, 0, 0, Math.PI * 2);
     ctx.fillStyle = i % 2 === 0 ? 'rgba(255, 255, 255, 0.10)' : 'rgba(0, 0, 0, 0.16)';
@@ -97,9 +99,9 @@ function paintBands(ctx, site, rng) {
   }
 }
 
-function paintStorm(ctx, site, rng) {
-  paintBands(ctx, site, rng);
-  // A great red spot that never stops turning.
+function storm(ctx, site, rng) {
+  bands(ctx, site, rng);
+  // One great red spot that never stops turning.
   const a = rng() * Math.PI * 2;
   const x = Math.cos(a) * site.size * 0.4;
   const y = Math.sin(a) * site.size * 0.3;
@@ -113,7 +115,7 @@ function paintStorm(ctx, site, rng) {
   ctx.fill();
 }
 
-function paintCracks(ctx, site, rng) {
+function cracks(ctx, site, rng) {
   for (let i = 0; i < 9; i += 1) {
     let x = (rng() - 0.5) * site.size * 1.4;
     let y = (rng() - 0.5) * site.size * 1.4;
@@ -136,8 +138,8 @@ function wreckTilt(site) {
 }
 
 /** A derelict: angular hull plates, a spine, and a lit window. The running
- * light is drawn per frame (it blinks), so it is not part of the sprite. */
-function paintWreck(ctx, site, rng) {
+ * light blinks, so it is drawn per frame and is not part of the sprite. */
+function wreck(ctx, site) {
   const w = site.size * 1.5;
   const h = site.size * 0.7;
   ctx.save();
@@ -159,7 +161,7 @@ function paintWreck(ctx, site, rng) {
 
 /** The ring of a ringed world, tilted — static, so it bakes into the
  * sprite. The shepherd moons ride it and move, so they are drawn per frame. */
-function paintRing(ctx, site) {
+function ring(ctx, site) {
   ctx.save();
   ctx.rotate(-0.42);
   ctx.beginPath();
@@ -175,14 +177,18 @@ function paintRing(ctx, site) {
   ctx.restore();
 }
 
+// One painter per surface kind. A surface the table does not know is drawn
+// as a bare sphere — better a plain world than a crash.
+const PAINTERS = { craters, clouds, bands, storm, cracks, wreck };
+
 /**
  * Paint one site's whole static picture — base sphere, surface, ring,
  * day/night — onto a context already translated so the site sits at (0, 0).
  * Called once per site, never per frame.
  */
-function paintSprite(ctx, site) {
+function paintStatic(ctx, site) {
   const rng = mulberry32(Math.floor(site.seed * 1e9));
-  // Base sphere.
+  // Base sphere, lit from the sun side.
   const g = ctx.createRadialGradient(
     -site.size * 0.35, -site.size * 0.35, site.size * 0.1,
     0, 0, site.size,
@@ -199,17 +205,13 @@ function paintSprite(ctx, site) {
   ctx.beginPath();
   ctx.arc(0, 0, site.size, 0, Math.PI * 2);
   ctx.clip();
-  if (site.surface === 'craters') paintCraters(ctx, site, rng);
-  else if (site.surface === 'clouds') paintClouds(ctx, site, rng);
-  else if (site.surface === 'bands') paintBands(ctx, site, rng);
-  else if (site.surface === 'storm') paintStorm(ctx, site, rng);
-  else if (site.surface === 'cracks') paintCracks(ctx, site, rng);
-  else if (site.surface === 'wreck') paintWreck(ctx, site, rng);
+  const paint = PAINTERS[site.surface];
+  if (paint) paint(ctx, site, rng);
   ctx.restore();
-  if (site.ringed) paintRing(ctx, site);
+  if (site.ringed) ring(ctx, site);
   if (site.kind === 'planet') {
-    paintNight(ctx, site, 0.5);
-    paintRim(ctx, site);
+    shadeNight(ctx, site, 0.5);
+    edgeLight(ctx, site);
   }
 }
 
@@ -222,7 +224,7 @@ export function prepareSiteSprite(site) {
   canvas.height = size;
   const ctx = canvas.getContext('2d');
   ctx.translate(size / 2, size / 2);
-  paintSprite(ctx, site);
+  paintStatic(ctx, site);
   site.sprite = { canvas, half: size / 2 };
 }
 
@@ -230,6 +232,39 @@ export function prepareSiteSprite(site) {
  * again after any reset, which builds fresh sites without sprites. */
 export function prepareSiteSprites(world) {
   for (const site of world.sites) prepareSiteSprite(site);
+}
+
+/** The shepherd moons of a ringed world, riding the ring as it turns. */
+function drawMoons(ctx, site, time) {
+  ctx.save();
+  ctx.translate(site.x, site.y);
+  ctx.rotate(-0.42);
+  for (let i = 0; i < 2; i += 1) {
+    const a = time * 0.12 + i * Math.PI + site.seed * 4;
+    ctx.beginPath();
+    ctx.arc(Math.cos(a) * site.size * 1.75, Math.sin(a) * site.size * 0.38, 4, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffe9c4';
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/** The wreck's blinking running light. Its position is the window's
+ * position, rotated by the hull's fixed tilt. */
+function drawWreckLight(ctx, site, time) {
+  const w = site.size * 1.5;
+  const h = site.size * 0.7;
+  const tilt = wreckTilt(site);
+  const lx = Math.cos(tilt) * w * 0.32 - Math.sin(tilt) * (-h * 0.1);
+  const ly = Math.sin(tilt) * w * 0.32 + Math.cos(tilt) * (-h * 0.1);
+  const blink = 0.5 + 0.5 * Math.sin(time * 2 + site.seed * 20);
+  ctx.save();
+  ctx.globalAlpha = 0.3 + blink * 0.7;
+  ctx.beginPath();
+  ctx.arc(site.x + lx, site.y + ly, 3, 0, Math.PI * 2);
+  ctx.fillStyle = '#ff5a4d';
+  ctx.fill();
+  ctx.restore();
 }
 
 /**
@@ -240,41 +275,17 @@ export function prepareSiteSprites(world) {
 export function drawSite(ctx, site, time) {
   if (!site.sprite) prepareSiteSprite(site);
   ctx.drawImage(site.sprite.canvas, site.x - site.sprite.half, site.y - site.sprite.half);
-  if (site.ringed) {
-    ctx.save();
-    ctx.translate(site.x, site.y);
-    ctx.rotate(-0.42);
-    for (let i = 0; i < 2; i += 1) {
-      const a = time * 0.12 + i * Math.PI + site.seed * 4;
-      ctx.beginPath();
-      ctx.arc(Math.cos(a) * site.size * 1.75, Math.sin(a) * site.size * 0.38, 4, 0, Math.PI * 2);
-      ctx.fillStyle = '#ffe9c4';
-      ctx.fill();
-    }
-    ctx.restore();
-  }
-  if (site.surface === 'wreck') {
-    const w = site.size * 1.5;
-    const h = site.size * 0.7;
-    const tilt = wreckTilt(site);
-    const lx = Math.cos(tilt) * w * 0.32 - Math.sin(tilt) * (-h * 0.1);
-    const ly = Math.sin(tilt) * w * 0.32 + Math.cos(tilt) * (-h * 0.1);
-    const blink = 0.5 + 0.5 * Math.sin(time * 2 + site.seed * 20);
-    ctx.save();
-    ctx.globalAlpha = 0.3 + blink * 0.7;
-    ctx.beginPath();
-    ctx.arc(site.x + lx, site.y + ly, 3, 0, Math.PI * 2);
-    ctx.fillStyle = '#ff5a4d';
-    ctx.fill();
-    ctx.restore();
-  }
-  // A charted world wears a gold ring: the survey has been here.
+  if (site.ringed) drawMoons(ctx, site, time);
+  if (site.surface === 'wreck') drawWreckLight(ctx, site, time);
+  // A charted world wears a gold ring: the survey has been here. The dashes
+  // drift slowly around the world, so a charted site reads as alive, not stamped.
   if (site.discovered) {
     ctx.beginPath();
     ctx.arc(site.x, site.y, site.size + 7, 0, Math.PI * 2);
     ctx.strokeStyle = 'rgba(255, 210, 122, 0.8)';
     ctx.lineWidth = 2;
     ctx.setLineDash([8, 6]);
+    ctx.lineDashOffset = -time * 6;
     ctx.stroke();
     ctx.setLineDash([]);
   }
